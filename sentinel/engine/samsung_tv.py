@@ -8,7 +8,9 @@ shows an "Allow" pop-up for "Sentinel"; the token it then hands out is kept in s
 only). Turning on: a powered-off TV doesn't answer at all, so it gets a Wake-on-LAN packet (the TV's
 "Power On with Mobile" setting must be on; it works over Wi-Fi too), which wakes its network with the
 screen still dark, then the power button. Tested 2026-11-03 on a UN65NU6900 (2018): off within 5 s;
-on ~10 s after the wake packet, picture once the power button followed.
+on ~10 s after the wake packet, picture once the power button followed. But sometimes the wake packet lights
+the picture by itself, and the button then switched it straight back off (2026-11-28): so each press is
+checked, and a TV whose wake lights it is remembered and not pressed (PRESS_CHECK_SECONDS).
 
 Is the picture on? A 2018 TV has no "screen on" flag, and switched off it still wakes its network now and
 then with the screen dark (93-133 s at a time, every few minutes; everything it serves looks the same as
@@ -52,7 +54,16 @@ STUCK = ("the TV's remote control isn't answering: if the TV shows an Allow pop-
 # Just after being switched off the TV is still shutting down for a few minutes: a power press then is lost and
 # its app service goes away for ~30-40 s (2026-11-03 18:39, 2.5 min after switch-off; a press at 18:40 worked).
 # So after pressing power, watch it this long; if it goes away, wait for it to come back and press again.
-PRESS_CHECK_SECONDS = 8
+PRESS_CHECK_SECONDS = 10
+SHUTTING_DOWN_SECONDS = 300  # "a few minutes" after Sentinel switched it off
+# Other times the TV going away right after the press means the press switched it OFF: the picture was on already.
+# The wake packet itself had lit it (one press at 2026-11-28 18:42 after a wake: on, then off; the 11-25 and 11-27
+# "still switching off" failures too), or its own remote or the Fire TV had. Then it's woken again and not
+# pressed, and the TV remembers that its wake lights the picture (wake_lights), so the next wake isn't pressed.
+# The picture staying dark after a wake without a press: asking again presses (ASK_AGAIN_SECONDS), and that
+# press staying on teaches it the other way.
+REWAKE_SECONDS = 60
+ASK_AGAIN_SECONDS = 180.0
 # The power button only works once the TV is fully awake. Its services start in stages after a wake (8187 first,
 # the media service on 9197 among the last, ~30 s) and 9197 is the first to stop when it's switched off; a press
 # before then was ignored (2026-11-03 18:48: pressed 1 s after its network answered, picture stayed dark; 18:40,
@@ -119,6 +130,7 @@ class SamsungTVDriver:
         self._lock = threading.Lock()
         self._tvs: Dict[str, Dict[str, Any]] = {}  # mac -> {host, token, name, model, apps, apps_at, on_since}
         self._off_at: Dict[str, float] = {}  # host -> when we pressed power to turn it off
+        self._unpressed_at: Dict[str, float] = {}  # host -> when it was turned on by a wake alone (no power press)
         self._net_since: Dict[str, float] = {}  # host -> answering without a break since
         self._conns: Dict[str, List[Any]] = {}  # host -> [open remote-control socket, last used]
         self._conn_lock = threading.Lock()
@@ -374,26 +386,61 @@ class SamsungTVDriver:
             time.sleep(2)
         return False
 
-    def _power_on(self, mac: str, host: str) -> None:
-        """The power button for a TV whose network is awake and picture dark: once it's fully awake, and again
-        if the press is lost (it was still shutting down, PRESS_CHECK_SECONDS)."""
-        if not self._wait_ready(mac, host):
-            app_logger.log("warning", "tv_not_ready", component="switches", action="tv",
-                           error_message=f"port {READY_PORT} never answered: pressing power anyway")
-        self.press(host, "KEY_POWER")
+    def _switched_off(self, host: str, ready: bool) -> bool:
+        """Just after a power press: is it shutting down? (READY_PORT is the first service to stop, then its
+        network; a TV without READY_PORT is judged by its network alone.)"""
+        shut = 0
         for _ in range(PRESS_CHECK_SECONDS):
             time.sleep(1)
             if self.answering(host, timeout=1.0) is None:
-                break
-        else:
-            return  # stayed up: the picture is coming on
-        self._drop(host)
-        if not self._wait_ready(mac, host) and self.answering(host, timeout=1.5) is None:
-            raise OSError("the TV was still switching off and didn't come back")
-        app_logger.log("info", "tv_power_again", component="switches", action="tv",
-                       error_message="the first power press was lost (the TV was still switching off)")
-        time.sleep(1)
+                return True
+            shut = shut + 1 if ready and not self._ready(host) else 0
+            if shut >= 2:  # (twice running: not one slow answer)
+                return True
+        return False
+
+    def _power_on(self, mac: str, host: str, after_wake: bool = False, shutting: bool = False) -> bool:
+        """The power button for a TV whose network is awake and picture dark, once it's fully awake; then checks
+        the press didn't switch it off instead (module notes at PRESS_CHECK_SECONDS). ``after_wake``: Sentinel's
+        wake packet woke it just now. ``shutting``: Sentinel switched it off a few minutes ago. True = pressed
+        and stayed on; False = it was on already, so it was woken again and not pressed."""
+        ready = self._wait_ready(mac, host)
+        if not ready:
+            app_logger.log("warning", "tv_not_ready", component="switches", action="tv",
+                           error_message=f"port {READY_PORT} never answered: pressing power anyway")
         self.press(host, "KEY_POWER")
+        if not self._switched_off(host, ready):
+            if after_wake and self._tv(host)[1].get("wake_lights"):
+                self._remember(mac, wake_lights=False)  # (pressed after a wake, and the picture came on)
+            return True
+        self._drop(host)
+        if shutting:
+            if not self._wait_ready(mac, host) and self.answering(host, timeout=1.5) is None:
+                raise OSError("the TV was still switching off and didn't come back")
+            app_logger.log("info", "tv_power_again", component="switches", action="tv",
+                           error_message="the first power press was lost (the TV was still switching off)")
+            time.sleep(1)
+            self.press(host, "KEY_POWER")
+            return True
+        if after_wake:
+            self._remember(mac, wake_lights=True)
+        app_logger.log("info", "tv_press_switched_off", component="switches", action="tv", after_wake=after_wake,
+                       error_message="the picture was on already: waking it again, without the power button")
+        self._rewake(mac, host)
+        return False
+
+    def _rewake(self, mac: str, host: str) -> None:
+        """After a press switched it off: wait for it to go, then wake it (which lights it), no button."""
+        end = time.time() + REWAKE_SECONDS
+        while time.time() < end and self.answering(host, timeout=1.0) is not None:
+            time.sleep(1)  # (still shutting down: a wake now is lost)
+        while time.time() < end:
+            self._wake(mac, host)
+            if self.answering(host, timeout=1.5) is not None:
+                self._unpressed_at[host] = time.time()
+                return
+            time.sleep(1)
+        raise OSError("the TV switched itself back off and didn't wake again: turn it on with its remote")
 
     def answering(self, host: str, timeout: Optional[float] = None) -> Optional[Dict[str, Any]]:
         try:
@@ -486,16 +533,19 @@ class SamsungTVDriver:
         return self._info(mac, self._tvs[mac], bool(self._tvs[mac].get("on_since")))
 
     def set(self, host: str, child_id: Optional[str], on: bool) -> None:
+        asked = time.time()
         with self._lock:
             lock = self._set_locks.setdefault(host, threading.Lock())
         with lock:
-            self._set(host, on)
+            self._set(host, on, asked)
 
-    def _set(self, host: str, on: bool) -> None:
+    def _set(self, host: str, on: bool, asked: Optional[float] = None) -> None:
         mac, tv = self._tv(host)
         if mac is None:
             raise OSError("unknown TV")
-        recently_off = time.time() - self._off_at.get(host, 0.0) < 15
+        off_ago = time.time() - self._off_at.get(host, 0.0)
+        recently_off, shutting = off_ago < 15, off_ago < SHUTTING_DOWN_SECONDS
+        unpressed_at = self._unpressed_at.get(host)
         if not on:
             # Answering = on, unless Sentinel switched it off itself lately (its network stays up a few minutes).
             # Someone asking for "off" sees it on: the TV can't say whether its picture is on, and watching cable
@@ -505,9 +555,15 @@ class SamsungTVDriver:
             if self.answering(host) is not None and time.time() - self._off_at.get(host, 0.0) >= SCREEN_AFTER:
                 self.press(host, "KEY_POWER")
                 self._off_at[host] = time.time()
+            self._unpressed_at.pop(host, None)
             self._screen(mac, False)
             return
         if tv.get("on_since") and self.answering(host) is not None:
+            # Turned on by a wake alone a moment ago and asked for again: its picture stayed dark, so the button.
+            # (Asked again, not a second tap that waited for the first: that one finds it on and leaves it.)
+            if unpressed_at is not None and 2.0 < (asked or time.time()) - unpressed_at < ASK_AGAIN_SECONDS:
+                self._unpressed_at.pop(host, None)
+                self._power_on(mac, host, after_wake=True)
             return  # on, as far as we know: pressing power would switch it off
         if time.time() - self._ir_on_at.get(host, -IR_GRACE) < IR_GRACE:
             # Switched on by the infrared button moments ago and still starting up: pressing it again switched it
@@ -522,7 +578,7 @@ class SamsungTVDriver:
             self._off_at.pop(host, None)
         if self.answering(host) is not None:
             if not self._app_on_screen(host):
-                self._power_on(mac, host)  # awake but dark (a wake-up of its own): the button lights it
+                self._power_on(mac, host, shutting=shutting)  # awake but dark (a wake-up of its own): the button
             self._screen(mac, True)
             return
         end = time.time() + WAKE_SECONDS
@@ -542,7 +598,12 @@ class SamsungTVDriver:
                 return
             raise OSError("the TV didn't wake up (is 'Power On with Mobile' on in its network settings?)")
         time.sleep(1)
-        self._power_on(mac, host)  # the wake packet only wakes its network: the picture needs the button
+        if tv.get("wake_lights") or (self._wait_ready(mac, host) and self._app_on_screen(host)):
+            # the wake lit the picture by itself (this TV does that, or an app is showing): no button
+            self._unpressed_at[host] = time.time()
+            app_logger.log("info", "tv_woke_lit", component="switches", action="tv", learned=bool(tv.get("wake_lights")))
+        else:
+            self._power_on(mac, host, after_wake=True, shutting=shutting)  # its network woke: the button lights it
         self._screen(mac, True)
 
     def rename(self, host: str, child_id: Optional[str], name: str) -> None:

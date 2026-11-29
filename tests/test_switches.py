@@ -1084,6 +1084,7 @@ class TestSamsungDriver(unittest.TestCase):
                 return
             self.power()
         self.drv._rest, self.drv.press = rest, press
+        self.drv._off_at["192.168.1.60"] = time.time() - 150  # (Sentinel switched it off 2.5 min ago)
         self.drv.set("192.168.1.60", None, True)
         self.assertEqual([x for x in self.log if x != "wake"], [("KEY_POWER",), ("KEY_POWER",)])
         self.assertTrue(self.picture)
