@@ -513,7 +513,7 @@ Use this file as continuity across chats. At the **start** of a new session, ask
   switch is per device (localStorage `sentinel-hear`); browsers need one tap per page load before sound, so the
   button turns to "Tap to hear alerts" when autoplay is refused. No neural voice / speaker off -> 404 -> the
   browser's own speechSynthesis. Not tested on a real Quest 3 or phone yet.
-- **Talk button** (2026-11-10; `sentinel/engine/phone_talk.py` PhoneTalk, `static/talk.js` on the home page and the camera page,
+- **Talk button** (2026-11-10; `sentinel/engine/phone_talk.py` PhoneTalk, `static/talk.js` on the home page and the camera page, Since 2026-11-29 the button sits in the page's top bar (`header .bar` on Home, `header` on the camera page; the floating corner button covered the timeline's newest end and the phone tabs); it floats only on a page without a header.
   `sentinel/web/routes/talk.py` POST `/api/talk` + `/api/talk/answer`): the phone records (MediaRecorder: webm/opus
   on Android, mp4/aac on iPhone, 32 kbit/s; stops itself after ~1.3 s quiet once speech was heard, 2.5 s while
   taking a note; level from a WebAudio analyser) and posts base64 JSON (that route alone allows 4 MB; others keep

@@ -5,17 +5,23 @@
 
   var css = document.createElement("style");
   css.textContent =
-    "#talk-btn{position:fixed;right:18px;bottom:18px;z-index:9500;width:68px;height:68px;border-radius:50%;" +
-    "border:2px solid #00a8a8;background:#062330;color:#fff;font-size:30px;line-height:1;cursor:pointer;" +
-    "box-shadow:0 4px 18px rgba(0,0,0,.6);-webkit-tap-highlight-color:transparent}" +
+    // In the page's top bar, not floating in a corner: there it covered the timeline's newest end, the phone
+    // tabs and the clip list's buttons (2026-11-29).
+    "#talk-btn{margin:0 8px 0 0;padding:5px 14px;border-radius:999px;border:1px solid #00a8a8;background:#062330;" +
+    "color:#fff;font:600 14px system-ui,sans-serif;line-height:1.2;cursor:pointer;white-space:nowrap;" +
+    "-webkit-tap-highlight-color:transparent}" +
+    "header>#talk-btn{padding:2px 12px;font-size:13px}" +  // (the cameras page's slim bar; Home's is in .bar)
+    "@media (max-width:760px){header>#talk-btn{padding:5px 14px;font-size:14px}}" +
+    "#talk-btn.float{position:fixed;right:18px;bottom:18px;z-index:9500;margin:0;padding:12px 16px;font-size:18px;" +
+    "box-shadow:0 4px 18px rgba(0,0,0,.6)}" +
     "#talk-btn.rec{background:#b3261e;border-color:#ff8080;animation:talk-pulse 1.2s ease-in-out infinite}" +
     "#talk-btn.busy{opacity:.75}" +
     "@keyframes talk-pulse{50%{box-shadow:0 0 0 12px rgba(255,107,107,.25)}}" +
     "@media (prefers-reduced-motion: reduce){#talk-btn.rec{animation:none}}" +
-    "#talk-box{position:fixed;left:18px;right:18px;bottom:98px;z-index:9500;max-width:360px;margin-left:auto;box-sizing:border-box;" +
+    "#talk-box{position:fixed;left:18px;right:18px;top:64px;z-index:9500;max-width:360px;margin-left:auto;box-sizing:border-box;" +
     "background:#0c151c;border:1px solid #16303a;border-radius:14px;padding:12px 14px;color:#cfe;" +
     "font:15px/1.45 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.6)}" +
-    "#talk-box[hidden]{display:none}" +
+    "#talk-box.float{top:auto;bottom:84px}#talk-box[hidden]{display:none}" +
     "#talk-box .you{color:#8fb6c4;margin-bottom:6px}#talk-box .jarvis{color:#fff}" +
     "#talk-box .state{color:#7fe8c8;font-weight:600}#talk-box .err{color:#ff9b9b}" +
     "#talk-box .level{height:6px;border-radius:3px;background:#16303a;margin-top:8px;overflow:hidden}" +
@@ -29,14 +35,21 @@
   var btn = document.createElement("button");
   btn.id = "talk-btn";
   btn.type = "button";
-  btn.textContent = "🎙️";
+  btn.textContent = "🎙️ Talk";
   btn.title = btn.ariaLabel = "Talk to Jarvis";
   var box = document.createElement("div");
   box.id = "talk-box";
   box.hidden = true;
   box.setAttribute("aria-live", "polite");
   document.body.appendChild(box);
-  document.body.appendChild(btn);
+  var bar = document.querySelector("header .bar") || document.querySelector("header");
+  if (bar) {  // (Home: before Log out; the cameras page: before ⟳)
+    var before = bar.querySelector("form") || bar.lastElementChild;
+    bar.insertBefore(btn, before && before.parentNode === bar ? before : null);
+  } else {
+    btn.className = "float"; box.className = "float"; document.body.appendChild(btn);
+  }
+  var floating = !bar;
 
   var player = new Audio();
   var SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
@@ -47,7 +60,7 @@
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function show(html) { box.innerHTML = '<button class="close" type="button" aria-label="Close">✕</button>' + html; box.hidden = false;
     box.querySelector(".close").onclick = function () { stopAll(); box.hidden = true; }; }
-  function setState(s) { state = s; btn.className = s === "rec" ? "rec" : s === "busy" ? "busy" : ""; }
+  function setState(s) { state = s; btn.className = (floating ? "float " : "") + (s === "rec" ? "rec" : s === "busy" ? "busy" : ""); }
 
   function pickType() {
     if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return "";
