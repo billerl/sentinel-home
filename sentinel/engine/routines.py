@@ -42,6 +42,11 @@ MESSAGE_COOLDOWN = 5 * 60  # a routine sends Telegram messages at most this ofte
 SAY_COOLDOWN = 2 * 60  # ...and speaks at most this often (each routine on its own: one per room says its room in turn)
 TV_CAMERA_MAX_MINUTES = 30  # "show the front door on the TV": it goes back to the show after this at most
 MOTION_REPEAT = 30.0  # a motion routine fires at most this often per camera
+# "Only if they're still there after 30 seconds" (a camera routine's "stays"): someone walking past or dropping a
+# parcel and going doesn't count. Checked once, that long after they were first seen: the camera must have seen
+# them within STILL_SEEN of then (it only looks while something moves, and someone waiting at a door still fidgets).
+STAY_MIN, STAY_MAX = 5, 300
+STILL_SEEN = 10.0
 HOUSE_WIDE_WAIT = 2.5  # a Wi-Fi sensor routine waits this long to see whether the whole house moved at once
 SENSOR_REARM = 30.0  # a Wi-Fi sensor routine fires when movement starts after this long quiet, not all through it
 # Wi-Fi sensor rules ("this one and that one, but not that one"): how far apart the sensors' movement may be.
@@ -242,6 +247,16 @@ def normalize(spec: Any, cat: Catalog) -> Dict[str, Any]:
         if not 0.5 <= hours <= 24:
             raise ValueError("it can repeat every 1 to 24 hours")
         w["repeat_hours"] = int(hours) if hours == int(hours) else round(hours, 1)
+    if kind == "seen" and when.get("stays"):
+        if "package" in w["what"]:
+            raise ValueError("a package doesn't walk away: “still there after” is for people, vehicles and animals")
+        try:
+            stays = round(float(when["stays"]))
+        except (TypeError, ValueError):
+            raise ValueError("still there after how many seconds?")
+        if not STAY_MIN <= stays <= STAY_MAX:
+            raise ValueError(f"“still there after” can be {STAY_MIN} to {STAY_MAX} seconds")
+        w["stays"] = stays
     if kind in ("seen", "motion"):
         w["cameras"] = _pick(when.get("cameras"), cat.cameras, "camera")
     elif kind == "sensor":
@@ -408,6 +423,9 @@ def describe(spec: Dict[str, Any], cat: Catalog) -> str:
         if w.get("repeat_hours"):
             n = w["repeat_hours"]
             when += f" (and again every {n} {'hour' if n == 1 else 'hours'} while the package is still there)"
+        if w.get("stays"):
+            n = w["stays"]
+            when += f" still there after {_minutes_words(n // 60) if n % 60 == 0 else f'{n} seconds'}"
     elif w["type"] == "motion":
         when = f"When there's motion on {'any camera' if not cams else 'the ' + cams + ' camera'}"
     elif w["type"] == "sensor":
@@ -595,6 +613,7 @@ class RoutineRunner:
         self._package_fired: Dict[Tuple[int, str], float] = {}  # (routine, camera) -> last time, while a parcel waits
         self._sensor_moved: Dict[str, float] = {}  # Wi-Fi sensor path -> its latest moving reading
         self._deciding: Dict[int, float] = {}  # sensor rule -> when the movement that started it was
+        self._staying: Dict[Tuple[int, str], float] = {}  # ("still there after") routine, camera -> first seen
         self._retries: Dict[Tuple[int, int], Dict[str, Any]] = {}  # (routine, step) -> a failed switch step to retry
         self._gave_up_said: Dict[Tuple[int, str], float] = {}  # (routine, switch) -> last "stopped trying" message
         # When set: did most of the house's sensor paths start moving around this moment (a Wi-Fi blip)? Then
@@ -692,8 +711,35 @@ class RoutineRunner:
         only = None
         if not sure:
             only = {r.id for r in self._routines if all(a["do"] == "switch" for a in r.spec["then"])}
-        self._fire(lambda w: w["type"] == "seen" and groups & set(w["what"]) and (not w["cameras"] or camera in w["cameras"]),
-                   camera, jpeg, keep=only)
+
+        def match(w: Dict[str, Any]) -> bool:
+            return w["type"] == "seen" and bool(groups & set(w["what"])) and (not w["cameras"] or camera in w["cameras"])
+
+        now = self._clock()
+        for r in self._routines:
+            if r.enabled and r.spec["when"].get("stays") and match(r.spec["when"]) and (only is None or r.id in only):
+                with self._lock:
+                    if (r.id, camera) in self._staying:
+                        continue  # already waiting on this visit
+                    self._staying[(r.id, camera)] = now
+                self._later(r.spec["when"]["stays"],
+                            lambda rid=r.id, g=groups: self._still_there(rid, camera, g, jpeg))
+        self._fire(lambda w: match(w) and not w.get("stays"), camera, jpeg, keep=only)
+
+    def _still_there(self, rid: int, camera: str, groups: set, jpeg: Optional[bytes]) -> None:
+        """A "still there after N seconds" routine, N seconds after the first sighting: is the camera still seeing them?"""
+        with self._lock:
+            first = self._staying.pop((rid, camera), None)
+        r = next((x for x in self._routines if x.id == rid), None)
+        if first is None or r is None or not r.enabled:
+            return
+        last = (self.hooks.get("last_seen") or (lambda cam, g: None))(camera, groups)
+        now = self._clock()
+        stayed = last is not None and now - last <= STILL_SEEN
+        app_logger.log("info", "routine_stay_check", routine_id=rid, stayed=stayed, waited=round(now - first),
+                       last_seen_ago=None if last is None else round(now - last, 1), component="routines", action="run")
+        if stayed:
+            self._fire(lambda w: False, camera, jpeg, only={rid})
 
     def _repeaters(self, camera: str) -> List[Routine]:
         return [r for r in self._routines if r.enabled and r.spec["when"]["type"] == "seen"

@@ -370,6 +370,12 @@
           'hours while it\'s still there <span class="note">(empty = just once; stops when it\'s taken in or someone taps ✅ Got it)</span>';
         body.appendChild(rep);
         document.getElementById("w-repeat").value = w.repeat_hours || "";
+        var stay = document.createElement("div");
+        stay.className = "line";
+        stay.innerHTML = '⏱️ Only if still there after <input type="number" id="w-stays" min="0" max="300" step="5" style="width:4.5em"> ' +
+          'seconds <span class="note">(empty = straight away; e.g. 30 so someone walking past or dropping off a parcel doesn\'t count)</span>';
+        body.appendChild(stay);
+        document.getElementById("w-stays").value = w.stays || "";
       }
       if (type === "seen" || type === "motion") {
         var l = document.createElement("div"); l.className = "line"; l.textContent = "on";
@@ -693,6 +699,8 @@
         w.what = Array.from(chips.what);
         var rep = Number(document.getElementById("w-repeat").value) || 0;
         if (rep > 0 && chips.what.has("package")) w.repeat_hours = rep;
+        var stays = Number(document.getElementById("w-stays").value) || 0;
+        if (stays > 0) w.stays = stays;
       }
       if (type === "seen" || type === "motion") w.cameras = Array.from(chips.cameras);
       if (type === "sensor") {

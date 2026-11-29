@@ -297,6 +297,7 @@ class Engine:
             "last_motion": lambda cam: (max(self._last_motion.values(), default=0.0) if cam is None
                                         else self._last_motion.get(cam, 0.0)),
             "last_sensor_motion": self.wifi_motion.last_motion,
+            "last_seen": self._last_seen,
         }, holds_path=os.path.join(VIDEO_DIR, HOLDS_FILE))
         self.wifi_motion.on_motion = self.routines.sensor
         self.routines.house_wide = self.wifi_motion.paths_starting  # (a Wi-Fi blip isn't someone at the door)
@@ -1665,6 +1666,17 @@ class Engine:
         if len(hit) != 1:
             return self.family.map_lookup(words, bare=True)  # "show Xena on the TV": her map
         return hit[0].display_name, "#cam=" + self.frame_broker.web_id(hit[0].camera_id)
+
+    def _last_seen(self, camera: str, groups) -> Optional[float]:
+        """When this camera last saw a person (or vehicle, animal: ``groups``), from its tracker: a routine's
+        "still there after 30 seconds"."""
+        pipeline = self.cameras.get(camera)
+        tracker = getattr(pipeline, "tracker", None)
+        if tracker is None:
+            return None
+        return max((t.last_seen for t in list(tracker.tracks)
+                    if (t.group in groups or t.detector_group in groups) and t.hits >= 2 and not t.not_a_subject),
+                   default=None)
 
     def _routine_tv_camera(self, tv_id: str, camera: str, seconds: float) -> bool:
         """A routine's "show the Front Door camera on the TV" (the camera by its host, as routines name them)."""

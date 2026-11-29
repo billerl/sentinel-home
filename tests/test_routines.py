@@ -228,6 +228,45 @@ class TestRunner(unittest.TestCase):
         self.runner.seen("192.168.0.10", "person")
         self.assertEqual(shown, [("samsung-1", "192.168.0.10", 60)])
 
+    def test_front_door_on_the_tv_only_if_still_there_after_30_seconds(self):
+        # 2026-11-29: the user asked for the door camera to come up on the TV only for someone who stays 30 s
+        # (not the mail carrier walking up and away)
+        cat = Catalog(CAT.cameras, CAT.switches, CAT.people, CAT.cars, CAT.sensors, tvs={"samsung-1": "TV"})
+        spec = normalize({"when": {"type": "seen", "what": ["person"], "cameras": ["Front Door"], "stays": "30"},
+                          "then": [{"do": "tv_camera", "camera": ""}]}, cat)
+        self.assertEqual(spec["when"]["stays"], 30)
+        self.assertTrue(describe(spec, cat).startswith("When the Front Door camera sees a person still there after "
+                                                       "30 seconds: show that camera"), describe(spec, cat))
+        self.assertIn("still there after 2 minutes", describe({**spec, "when": {**spec["when"], "stays": 120}}, cat))
+        for bad in ({"stays": 2}, {"stays": 900}, {"stays": "a while"}, {"stays": 30, "what": ["package"]}):
+            with self.assertRaises(ValueError):
+                normalize({**spec, "when": {**spec["when"], **bad}}, cat)
+        self.rule_runner()
+        self.store.save(spec)
+        self.runner.reload()
+        shown, last = [], {"seen": None}
+        self.runner.hooks["tv_camera"] = lambda tv, camera, seconds: shown.append(camera) or True
+        self.runner.hooks["last_seen"] = lambda camera, groups: last["seen"] if "person" in groups else None
+        start = self.now
+        self.runner.seen("192.168.0.10", "person")
+        self.assertEqual(shown, [])  # not straight away
+        last["seen"] = start + 12  # walked up, left a parcel, gone after 12 s
+        self.now = start + 30
+        self.run_due()
+        self.assertEqual(shown, [])
+        self.now += 600  # someone else, who waits at the door
+        start = self.now
+        self.runner.seen("192.168.0.10", "person")
+        self.now += 10
+        self.runner.seen("192.168.0.10", "person")  # (seen again as a new track: still the one wait)
+        self.assertEqual(len(self.timers), 1)
+        last["seen"] = start + 27
+        self.now = start + 30
+        self.run_due()
+        self.assertEqual(shown, ["192.168.0.10"])
+        self.runner.seen("192.168.0.9", "person")  # another camera: not this routine
+        self.assertEqual(self.timers, [])
+
     def test_patio_lights_until_quiet(self):
         self.add(PATIO)
         self.runner.seen("192.168.0.10", "person")  # another camera
