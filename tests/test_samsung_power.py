@@ -68,8 +68,10 @@ class TestTurningOn(unittest.TestCase):
 
     def test_a_wake_that_lights_it_is_not_pressed_off(self):
         tv, drv = self.drive(wake_lights=True)
-        drv.set(HOST, None, True)  # the first time: pressed, seen switching off, woken again
-        self.assertEqual(tv.state, "lit")
+        with self.assertRaises(OSError) as e:  # the first time: pressed, seen switching off (the remote, this once)
+            drv.set(HOST, None, True)
+        self.assertIn("remote", str(e.exception))
+        self.assertIn(tv.state, ("going", "asleep"))
         self.assertTrue(drv._tv(HOST)[1]["wake_lights"])  # remembered
         drv.set(HOST, None, False)
         tv.sleep(600)
