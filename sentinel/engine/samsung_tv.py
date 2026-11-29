@@ -11,6 +11,8 @@ screen still dark, then the power button. Tested 2026-11-03 on a UN65NU6900 (201
 on ~10 s after the wake packet, picture once the power button followed. But sometimes the wake packet lights
 the picture by itself, and the button then switched it straight back off (2026-11-28): so each press is
 checked, and a TV whose wake lights it is remembered and not pressed (PRESS_CHECK_SECONDS).
+Since 2026-11-29, with a BroadLink's taught "TV Power" button, that's what turns it on instead (one infrared
+press, like its own remote); the wake packet and network button are for when there's no BroadLink.
 
 Is the picture on? A 2018 TV has no "screen on" flag, and switched off it still wakes its network now and
 then with the screen dark (93-133 s at a time, every few minutes; everything it serves looks the same as
@@ -366,6 +368,25 @@ class SamsungTVDriver:
         finally:
             sock.close()
 
+    def _ir_on(self, mac: str, host: str) -> bool:
+        """The infrared Power button for a TV that's surely off: True = sent (it's on now, starting up)."""
+        if self.ir_power is None or not self.ir_power():
+            return False
+        self._ir_on_at[host] = time.time()
+        app_logger.log("info", "tv_ir_power", host=host, component="switches", action="on")
+        self._screen(mac, True)
+        self._wait_network(host)  # (so "open YouTube" right after finds it answering)
+        return True
+
+    def _power_key(self, host: str) -> str:
+        """One press of Power: the infrared button when there is one (a press over the network did nothing just
+        after the TV switched off, 2026-11-29 15:50, where its remote worked), else over the network."""
+        if self.ir_power is not None and self.ir_power():
+            app_logger.log("info", "tv_ir_power", host=host, component="switches", action="press")
+            return "ir"
+        self.press(host, "KEY_POWER")
+        return "network"
+
     def _wait_network(self, host: str) -> bool:
         """After the infrared Power button: until the TV answers on the network (or IR_BOOT_SECONDS)."""
         end = time.time() + IR_BOOT_SECONDS
@@ -413,7 +434,7 @@ class SamsungTVDriver:
         if not ready:
             app_logger.log("warning", "tv_not_ready", component="switches", action="tv",
                            error_message=f"port {READY_PORT} never answered: pressing power anyway")
-        self.press(host, "KEY_POWER")
+        self._power_key(host)
         if not self._switched_off(host, ready):
             if after_wake and self._tv(host)[1].get("wake_lights"):
                 self._remember(mac, wake_lights=False)  # (pressed after a wake, and the picture came on)
@@ -425,7 +446,7 @@ class SamsungTVDriver:
             app_logger.log("info", "tv_power_again", component="switches", action="tv",
                            error_message="the first power press was lost (the TV was still switching off)")
             time.sleep(1)
-            self.press(host, "KEY_POWER")
+            self._power_key(host)
             return True
         if after_wake:
             self._remember(mac, wake_lights=True)
@@ -575,6 +596,12 @@ class SamsungTVDriver:
                 self._power_on(mac, host, shutting=shutting)  # awake but dark (a wake-up of its own): the button
             self._screen(mac, True)
             return
+        # Asleep (not answering at all): surely off, so the infrared Power button (a BroadLink's taught "TV Power")
+        # can only switch it on, the way its own remote always does. First choice since 2026-11-29: the wake packet
+        # sometimes lit the picture by itself and sometimes didn't, so the button after it was a guess (11-28, 11-29).
+        # The wake packet is for when there's no BroadLink button, or it didn't send.
+        if self._ir_on(mac, host):
+            return
         end = time.time() + WAKE_SECONDS
         while time.time() < end:
             self._wake(mac, host)
@@ -582,14 +609,6 @@ class SamsungTVDriver:
                 break
             time.sleep(1)
         else:
-            # Asleep too deeply for the wake packet (off a while, its Wi-Fi fully down: 2026-11-04). With its network
-            # gone it's surely off, so the infrared Power button (a BroadLink's) can only switch it on.
-            if self.ir_power is not None and self.ir_power():
-                self._ir_on_at[host] = time.time()
-                app_logger.log("info", "tv_ir_power", host=host, component="switches", action="on")
-                self._screen(mac, True)
-                self._wait_network(host)  # (so "open YouTube" right after finds it answering)
-                return
             raise OSError("the TV didn't wake up (is 'Power On with Mobile' on in its network settings?)")
         time.sleep(1)
         if tv.get("wake_lights") or (self._wait_ready(mac, host) and self._app_on_screen(host)):

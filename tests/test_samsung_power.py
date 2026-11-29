@@ -115,6 +115,48 @@ class TestTurningOn(unittest.TestCase):
 
 
 
+class TestInfraredPower(unittest.TestCase):
+    """2026-11-29: "why not just always use the IR power? It always works on the remote": a BroadLink's taught
+    TV Power button is the first choice; the wake packet only without one."""
+
+    def drive(self, wake_lights):
+        tv, drv = TestTurningOn.drive(self, wake_lights)  # (the same pretend TV; not its tests)
+        self.woken, self.ir = [], []
+        real_wake = drv._wake
+        drv._wake = lambda mac, host: (self.woken.append(1), real_wake(mac, host))
+
+        def ir():
+            self.ir.append(1)
+            if tv.state == "asleep":
+                tv.state = "lit"
+                tv.now += 8
+            else:
+                tv.press(HOST)
+                tv.presses -= 1  # (counted as infrared, not a network press)
+            return True
+        drv.ir_power = ir
+        return tv, drv
+
+    def test_asleep_just_the_infrared_button(self):
+        for wake_lights in (True, False):  # (whatever the wake packet would have done)
+            tv, drv = self.drive(wake_lights)
+            drv.set(HOST, None, True)
+            self.assertEqual((tv.state, len(self.ir), self.woken, tv.presses), ("lit", 1, [], 0))
+
+    def test_awake_but_dark_the_infrared_button(self):
+        tv, drv = self.drive(wake_lights=False)
+        tv.state = "dark"  # (its network wakes by itself now and then, screen dark)
+        drv.set(HOST, None, True)
+        self.assertEqual((tv.state, len(self.ir), tv.presses), ("lit", 1, 0))
+
+    def test_no_broadlink_answer_the_wake_packet(self):
+        tv, drv = self.drive(wake_lights=False)
+        drv.ir_power = lambda: False  # (its BroadLink is unplugged)
+        drv.set(HOST, None, True)
+        self.assertEqual((tv.state, tv.presses), ("lit", 1))
+        self.assertTrue(self.woken)
+
+
 class TestBackToTheLiveShow(unittest.TestCase):
     """2026-11-29: the camera page closed YouTube TV behind it; started again it's at "Who's watching"."""
 
