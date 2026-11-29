@@ -82,6 +82,11 @@ COMMON_APPS = {
 PAGE_WAIT = 6.0  # after bringing the browser forward, how long its camera page has to check in (it asks every 2 s)
 OPEN_WAIT = 12.0  # after opening the address instead, how long the freshly loaded page has to check in
 RESUME_WAIT = 3.0  # seconds for a running app to come forward by NATIVE_LAUNCH before a DEEP_LINK is tried
+# Going back after a camera covered an app the TV had closed (short of memory, nearly every time on the 2018 TV):
+# started again it's at its first screen. For YouTube TV these presses get back to the live show (worked out with the
+# user at the TV, 2026-11-29): OK on "Who's watching" (the profile already highlighted), Down to the show that was on,
+# OK, then OK on "Join live / Multiview". (seconds to wait first, key); stopped if another app comes on meanwhile.
+BACK_TO_LIVE = {"3201707014489": ((15.0, "KEY_ENTER"), (6.0, "KEY_DOWN"), (1.5, "KEY_ENTER"), (6.0, "KEY_ENTER"))}
 BROWSER_APP = "org.tizen.browser"  # the TV's "Internet": Sentinel's camera page opens in it (Chrome 56 on a 2018 TV)
 # YouTube and YouTube TV draw their own search keyboard, so text sent for the TV's keyboard never gets there
 # (2026-11-10). Their grid, as on this TV: four rows of seven, letters or (after the key right of N) numbers and
@@ -658,7 +663,7 @@ class SamsungTVDriver:
             self._remember(mac, apps=found, apps_at=time.time() - (APPS_EVERY - APPS_RETRY if stuck else 0))
         return found or dict(tv.get("apps") or {})
 
-    def launch(self, host: str, app_id: str) -> None:
+    def launch(self, host: str, app_id: str, back: bool = False) -> None:
         """Open an app. One already running behind another is brought back where it was: starting it over the REST
         API began it again from its first screen (2026-11-10), and so did a DEEP_LINK for YouTube (2026-11-11: back
         at "Who's watching"; YouTube TV took it fine). NATIVE_LAUNCH, the way the browser is brought forward
@@ -688,6 +693,23 @@ class SamsungTVDriver:
         app_logger.log("info", "tv_app_started", app=app_id, running=bool(info.get("running")), asked=bool(info),
                        component="samsung_tv", action="launch")
         self._rest(host, f"applications/{app_id}", method="POST", timeout=5.0)
+        if back and app_id in BACK_TO_LIVE:  # ``back``: going back to what a camera covered (BACK_TO_LIVE)
+            threading.Thread(target=self._back_to_live, args=(host, app_id), name="tv-back-live", daemon=True).start()
+
+    def _back_to_live(self, host: str, app_id: str) -> None:
+        for wait, key in BACK_TO_LIVE[app_id]:
+            time.sleep(wait)
+            try:
+                if not self._rest(host, f"applications/{app_id}").get("visible"):
+                    app_logger.log("info", "tv_back_to_live_stopped", app=app_id, at=key, component="samsung_tv",
+                                   action="live_back")
+                    return  # someone opened something else, or switched it off: leave it be
+                self.press(host, key)
+            except (OSError, ValueError) as e:
+                app_logger.log("info", "tv_back_to_live_failed", app=app_id, at=key, error_message=str(e)[:200],
+                               component="samsung_tv", action="live_back")
+                return
+        app_logger.log("info", "tv_back_to_live", app=app_id, component="samsung_tv", action="live_back")
 
     def live_app(self, host: str) -> Optional[str]:
         """The browser, once Sentinel has said where its camera page is (``live_url``)."""
@@ -766,7 +788,7 @@ class SamsungTVDriver:
         if not app_id:
             raise ValueError("nothing was on before the cameras")
         try:
-            self.launch(host, app_id)
+            self.launch(host, app_id, back=True)
         except (OSError, ValueError) as e:
             # One more way in, the TV's REST "start": from the app's first screen if it had closed. The app is
             # only forgotten once it's back, so pressing Back again can still work (2026-11-10: the first failed

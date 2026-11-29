@@ -43,10 +43,12 @@ SAY_COOLDOWN = 2 * 60  # ...and speaks at most this often (each routine on its o
 TV_CAMERA_MAX_MINUTES = 30  # "show the front door on the TV": it goes back to the show after this at most
 MOTION_REPEAT = 30.0  # a motion routine fires at most this often per camera
 # "Only if they're still there after 30 seconds" (a camera routine's "stays"): someone walking past or dropping a
-# parcel and going doesn't count. Checked once, that long after they were first seen: the camera must have seen
-# them within STILL_SEEN of then (it only looks while something moves, and someone waiting at a door still fidgets).
+# parcel and going doesn't count. It goes once the camera sees them that long after it first did, as long as it
+# never lost them for more than STAY_GAP meanwhile (looked at every STAY_POLL). The camera only looks while something
+# moves: someone standing at the door went 10-20 s unseen now and then (2026-11-29 14:30, waiting three minutes).
 STAY_MIN, STAY_MAX = 5, 300
-STILL_SEEN = 10.0
+STAY_POLL = 2.0
+STAY_GAP = 25.0
 HOUSE_WIDE_WAIT = 2.5  # a Wi-Fi sensor routine waits this long to see whether the whole house moved at once
 SENSOR_REARM = 30.0  # a Wi-Fi sensor routine fires when movement starts after this long quiet, not all through it
 # Wi-Fi sensor rules ("this one and that one, but not that one"): how far apart the sensors' movement may be.
@@ -613,7 +615,7 @@ class RoutineRunner:
         self._package_fired: Dict[Tuple[int, str], float] = {}  # (routine, camera) -> last time, while a parcel waits
         self._sensor_moved: Dict[str, float] = {}  # Wi-Fi sensor path -> its latest moving reading
         self._deciding: Dict[int, float] = {}  # sensor rule -> when the movement that started it was
-        self._staying: Dict[Tuple[int, str], float] = {}  # ("still there after") routine, camera -> first seen
+        self._staying: Dict[Tuple[int, str], Dict[str, float]] = {}  # ("still there after") -> first/last seen
         self._retries: Dict[Tuple[int, int], Dict[str, Any]] = {}  # (routine, step) -> a failed switch step to retry
         self._gave_up_said: Dict[Tuple[int, str], float] = {}  # (routine, switch) -> last "stopped trying" message
         # When set: did most of the house's sensor paths start moving around this moment (a Wi-Fi blip)? Then
@@ -719,25 +721,36 @@ class RoutineRunner:
         for r in self._routines:
             if r.enabled and r.spec["when"].get("stays") and match(r.spec["when"]) and (only is None or r.id in only):
                 with self._lock:
-                    if (r.id, camera) in self._staying:
-                        continue  # already waiting on this visit
-                    self._staying[(r.id, camera)] = now
-                self._later(r.spec["when"]["stays"],
-                            lambda rid=r.id, g=groups: self._still_there(rid, camera, g, jpeg))
+                    visit = self._staying.get((r.id, camera))
+                    if visit is not None:
+                        visit["last"] = max(visit["last"], now)  # seen again (a new track): still there
+                        continue
+                    self._staying[(r.id, camera)] = {"first": now, "last": now}
+                self._later(STAY_POLL, lambda rid=r.id, g=groups: self._still_there(rid, camera, g, jpeg))
         self._fire(lambda w: match(w) and not w.get("stays"), camera, jpeg, keep=only)
 
     def _still_there(self, rid: int, camera: str, groups: set, jpeg: Optional[bytes]) -> None:
-        """A "still there after N seconds" routine, N seconds after the first sighting: is the camera still seeing them?"""
-        with self._lock:
-            first = self._staying.pop((rid, camera), None)
+        """A "still there after N seconds" routine's wait, every STAY_POLL: seen long enough, gone, or look again."""
+        key = (rid, camera)
         r = next((x for x in self._routines if x.id == rid), None)
-        if first is None or r is None or not r.enabled:
-            return
         last = (self.hooks.get("last_seen") or (lambda cam, g: None))(camera, groups)
         now = self._clock()
-        stayed = last is not None and now - last <= STILL_SEEN
-        app_logger.log("info", "routine_stay_check", routine_id=rid, stayed=stayed, waited=round(now - first),
-                       last_seen_ago=None if last is None else round(now - last, 1), component="routines", action="run")
+        with self._lock:
+            visit = self._staying.get(key)
+            if visit is None:
+                return
+            if last is not None:
+                visit["last"] = max(visit["last"], last)
+            stays = r.spec["when"].get("stays", 0) if r is not None and r.enabled else 0
+            stayed = bool(stays) and visit["last"] >= visit["first"] + stays
+            done = stayed or not stays or now - visit["last"] > STAY_GAP
+            if done:
+                self._staying.pop(key, None)
+        if not done:
+            self._later(STAY_POLL, lambda: self._still_there(rid, camera, groups, jpeg))
+            return
+        app_logger.log("info", "routine_stay_check", routine_id=rid, stayed=stayed, waited=round(now - visit["first"]),
+                       seen_for=round(visit["last"] - visit["first"]), component="routines", action="run")
         if stayed:
             self._fire(lambda w: False, camera, jpeg, only={rid})
 

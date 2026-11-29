@@ -778,7 +778,7 @@ class TestSamsungLiveView(unittest.TestCase):
         drv._before_live["tv"] = "3201707014489"
         drv.apps = lambda host: {"3201707014489": "YouTube TV"}
 
-        def fail(host, app_id):
+        def fail(host, app_id, back=False):
             raise OSError("the TV closed the connection")
         drv.launch = fail
 

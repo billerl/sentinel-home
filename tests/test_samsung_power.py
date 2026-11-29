@@ -112,5 +112,57 @@ class TestTurningOn(unittest.TestCase):
         self.assertEqual((tv.state, tv.presses), ("lit", 1))
 
 
+
+class TestBackToTheLiveShow(unittest.TestCase):
+    """2026-11-29: the camera page closed YouTube TV behind it; started again it's at "Who's watching"."""
+
+    def drive(self, running):
+        drv = S.SamsungTVDriver(tempfile.mkdtemp(prefix="sentinel-tv-"))
+        self.presses, self.visible, self.started = [], {"on": running}, []
+        app = "3201707014489"
+
+        def rest(host, path="", method="GET", timeout=None):
+            if method == "POST":
+                self.started.append(path)
+                self.visible["on"] = True
+                return {}
+            return {"running": running or bool(self.started), "visible": self.visible["on"]}
+        drv._rest, drv._send, drv.press = rest, lambda host, msgs, gap=0.35: None, lambda host, *k: self.presses.extend(k)
+        drv.apps = lambda host: {app: "YouTube TV"}
+        drv._before_live["192.168.1.55"] = app
+        for target, fake in ((S.time, "sleep"),):
+            patch = mock.patch.object(target, fake, lambda s: None)
+            patch.start()
+            self.addCleanup(patch.stop)
+        thread = mock.patch.object(S.threading, "Thread", lambda target, args, **kw: mock.Mock(start=lambda: target(*args)))
+        thread.start()
+        self.addCleanup(thread.stop)
+        return drv
+
+    def test_started_again_it_is_pressed_back_to_live(self):
+        drv = self.drive(running=False)
+        self.visible["on"] = False
+        self.assertEqual(drv.live_back("192.168.1.55"), "YouTube TV")
+        self.assertEqual(self.presses, ["KEY_ENTER", "KEY_DOWN", "KEY_ENTER", "KEY_ENTER"])
+
+    def test_still_running_behind_it_comes_back_without_presses(self):
+        drv = self.drive(running=True)
+        self.visible["on"] = False
+        calls = []
+        drv._send = lambda host, msgs, gap=0.35: calls.append(1) or self.visible.update(on=True)
+        drv.live_back("192.168.1.55")
+        self.assertEqual((self.presses, self.started), ([], []))
+
+    def test_someone_opened_something_else_meanwhile_stops_it(self):
+        drv = self.drive(running=False)
+        self.visible["on"] = False
+        real = drv.press
+        drv.press = lambda host, *k: (real(host, *k), self.visible.update(on=False))
+        drv.live_back("192.168.1.55")
+        self.assertEqual(self.presses, ["KEY_ENTER"])  # (after the first press it wasn't on screen any more)
+        drv.launch("192.168.1.55", "3201707014489")  # opened by hand, not going back: no presses
+        self.assertEqual(self.presses, ["KEY_ENTER"])
+
+
 if __name__ == "__main__":
     unittest.main()
