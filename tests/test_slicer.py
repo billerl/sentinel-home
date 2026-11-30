@@ -215,6 +215,20 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(self.sent, [("192.168.1.50", "My_bracket_v2.gcode.3mf")])
         self.assertIsNotNone(self.s.job(job_id)["sent"])
 
+    def test_paths_handed_to_bambu_studio_work_from_its_folder(self):
+        here = os.getcwd()
+        os.chdir(os.path.dirname(self.dir))
+        try:
+            s = Slicer(os.path.basename(self.dir), FakePrinter(), find=lambda: (["fake-studio"], self.root))
+            s._run = self.fake_run
+            ok, job_id = s.new_job(b"solid x", "a.stl")
+            s.slice(job_id, wait=True)
+        finally:
+            os.chdir(here)
+        args = self.calls[-1]
+        self.assertTrue(os.path.isabs(args[-1]) and os.path.isfile(args[-1]))
+        self.assertTrue(all(os.path.isabs(p) for p in args[args.index("--load-settings") + 1].split(";")))
+
     def test_generic_filament_and_its_plate(self):
         ok, job_id = self.s.new_job(b"solid x", "a.stl")
         self.s.slice(job_id, "standard", False, "0-0", wait=True)

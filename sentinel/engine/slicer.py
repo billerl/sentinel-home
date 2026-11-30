@@ -476,8 +476,9 @@ class Slicer:
 
     def __init__(self, folder: str, printer: Any, find: Callable[[], Tuple[List[str], Optional[str]]] = find_studio,
                  send: Callable[..., Tuple[bool, str]] = upload) -> None:
-        self.folder = os.path.join(folder, "printer3d", "jobs")
-        self.models_dir = os.path.join(folder, "printer3d", "models")
+        # (absolute: Bambu Studio runs from inside a job's folder, and Sentinel's own folder is often given relative)
+        self.folder = os.path.abspath(os.path.join(folder, "printer3d", "jobs"))
+        self.models_dir = os.path.abspath(os.path.join(folder, "printer3d", "models"))
         self.printer = printer
         self._find = find
         self._send = send
