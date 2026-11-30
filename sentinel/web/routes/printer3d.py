@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import time
+from urllib.parse import unquote
 
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
+from sentinel.engine.slicer import MAX_MODEL_BYTES
 from sentinel.web.context import WebContext
 
 
@@ -80,3 +82,83 @@ def register(app: Flask, ctx: WebContext) -> None:
             return jsonify({"error": "not found"}), 404
         return send_file(path, mimetype="video/mp4" if name.endswith(".mp4") else "image/jpeg", conditional=True,
                          max_age=86400)
+
+    # ---- a model to print: sliced here (Bambu Studio), then sent to the printer's storage
+    def _who() -> str:
+        viewer = ctx.viewer()
+        return viewer.person.name if viewer is not None and viewer.person is not None else "Household"
+
+    @app.route("/api/3d/slicer")
+    def api_printer3d_slicer():
+        redir = _require_session()
+        if redir:
+            return jsonify({"error": "unauthorized"}), 401
+        if engine is None:
+            return jsonify({"error": "configuration unavailable"}), 503
+        return jsonify(engine.slicer.options())
+
+    @app.route("/api/3d/model", methods=["POST"])
+    def api_printer3d_model():
+        """The model file itself is the request body (like the Print page's upload: the custom header still can't
+        come from another site without a CORS preflight, which Sentinel never grants)."""
+        redir = _require_session()
+        if redir:
+            return jsonify({"error": "unauthorized"}), 401
+        if engine is None:
+            return jsonify({"error": "configuration unavailable"}), 503
+        if request.headers.get("X-Sentinel-Request") != "1":
+            return jsonify({"error": "bad request"}), 400
+        request.max_content_length = MAX_MODEL_BYTES + 1024
+        if (request.content_length or 0) > MAX_MODEL_BYTES:
+            return _result(False, "That file is too big (200 MB at most).")
+        ok, job_id = engine.slicer.new_job(request.get_data(cache=False),
+                                           unquote(request.headers.get("X-File-Name", ""))[:200], _who())
+        if not ok:
+            return _result(False, job_id)
+        args = request.args
+        engine.slicer.slice(job_id, args.get("quality", "standard")[:10], args.get("supports") == "1",
+                            args.get("slot", "")[:8])
+        return jsonify({"ok": True, "id": job_id})
+
+    @app.route("/api/3d/jobs/<job_id>")
+    def api_printer3d_job(job_id: str):
+        redir = _require_session()
+        if redir:
+            return jsonify({"error": "unauthorized"}), 401
+        if engine is None:
+            return jsonify({"error": "configuration unavailable"}), 503
+        job = engine.slicer.job(job_id[:40])
+        if job is None:
+            return jsonify({"error": "That model has gone: choose it again."}), 404
+        if job.get("result"):
+            job["result"] = {k: v for k, v in job["result"].items() if k != "path"}
+        resp = jsonify(job)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.route("/api/3d/jobs/<job_id>/preview.png")
+    def printer3d_job_preview(job_id: str):
+        redir = _require_session()
+        if redir:
+            return jsonify({"error": "unauthorized"}), 401
+        if engine is None:
+            return jsonify({"error": "configuration unavailable"}), 503
+        path = engine.slicer.preview_path(job_id[:40])
+        if path is None:
+            return jsonify({"error": "not found"}), 404
+        resp = send_file(path, mimetype="image/png")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.route("/api/3d/jobs/<job_id>/<action>", methods=["POST"])
+    def api_printer3d_job_action(job_id: str, action: str):
+        err = _config_guard()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        if action == "slice":
+            return _result(*engine.slicer.slice(job_id[:40], str(body.get("quality") or "standard")[:10],
+                                                body.get("supports") is True, str(body.get("slot") or "")[:8]))
+        if action == "send":
+            return _result(*engine.slicer.send(job_id[:40]))
+        return jsonify({"error": "not found"}), 404

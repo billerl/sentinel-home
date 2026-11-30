@@ -134,6 +134,42 @@
     .viewer .cap { display: flex; align-items: center; margin-top: 10px; color: #cfe; }
     .viewer .cap span { flex: 1; }
 
+    /* ---- print something: a model -> sliced here -> onto the printer */
+    .make { margin-top: 18px; margin-bottom: 0; }
+    .mk-grid { display: flex; align-items: flex-start; }
+    .mk-grid .mk-prev { flex: 0 0 44%; margin-right: 18px; height: 300px; }
+    .mk-side { flex: 1; min-width: 0; }
+    .mk-side .mk-name { margin-top: 0; }
+    .make-head { display: flex; align-items: center; margin-bottom: 12px; }
+    .make-head b { color: #fff; flex: 1; }
+    .make-head span { font-size: 0.8rem; color: #6f97a5; }
+    .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 120px; border: 2px dashed #1d4a56;
+            border-radius: 14px; cursor: pointer; text-align: center; padding: 14px; color: #9fd; position: relative; }
+    .drop:hover, .drop.over { border-color: #00a8a8; background: #06202a; }
+    .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .drop .big { font-size: 1.6rem; margin-bottom: 4px; }
+    .drop small { color: #6f97a5; margin-top: 4px; }
+    .mk-prev { position: relative; border-radius: 14px; overflow: hidden; height: 220px;
+               background: radial-gradient(circle at 50% 40%, #0f2a35 0%, #071116 70%); }
+    .mk-prev img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity 0.4s; }
+    .mk-prev .spin { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center;
+                     color: #9fd; font-size: 0.9rem; }
+    .mk-prev .spin:before { content: ""; width: 18px; height: 18px; border-radius: 50%; border: 2px solid #1d4a56; border-top-color: #00e5e5;
+                            margin-right: 10px; animation: spin 0.9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .mk-name { color: #fff; font-weight: 650; margin-top: 12px; overflow-wrap: anywhere; }
+    .mk-stats { color: #9fb8c2; font-size: 0.88rem; margin-top: 4px; line-height: 1.45; }
+    .mk-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.07em; color: #6f97a5; margin: 14px 0 6px; }
+    #mk-q { margin-top: 0; }
+    .chips { display: flex; flex-wrap: wrap; margin: -3px; }
+    .chip { display: inline-flex; align-items: center; margin: 3px; border-radius: 999px; min-height: 38px; padding: 5px 12px 5px 6px; font-size: 0.85rem; }
+    .chip i { width: 22px; height: 22px; border-radius: 50%; margin-right: 8px; border: 1px solid rgba(255,255,255,0.25); }
+    .chip[aria-pressed="true"] { background: #062f3a; border-color: #00a8a8; color: #fff; }
+    .mk-sup { display: flex; align-items: center; margin-top: 12px; font-size: 0.9rem; color: #cfe; cursor: pointer; }
+    .mk-sup input { width: 20px; height: 20px; margin: 0 10px 0 0; accent-color: #00d0d0; }
+    .go { width: 100%; margin-top: 14px; min-height: 50px; background: #00e5e5; border-color: #00e5e5; color: #001; font-weight: 700; }
+    .linkish { background: none; border: 0; color: #6f97a5; min-height: 36px; width: 100%; margin-top: 4px; font-size: 0.85rem; }
+
     /* ---- setup */
     .setup label { display: block; font-size: 0.85rem; color: #9fb8c2; margin: 12px 0 4px; }
     .setup input { width: 100%; background: #05090c; color: #fff; border: 1px solid #1d3a44; border-radius: 10px; padding: 10px 12px; }
@@ -145,7 +181,11 @@
       .left { display: contents; }
       .stage { order: 0; }
       .right { order: 1; margin-left: 0; margin-top: 14px; flex: none; }
-      .diary-wrap { order: 2; }
+      .make { order: 2; margin-top: 0; margin-bottom: 14px; }
+      .diary-wrap { order: 3; }
+      .mk-grid { display: block; }
+      .mk-grid .mk-prev { margin-right: 0; height: 230px; }
+      .mk-side .mk-name { margin-top: 12px; }
       .entry { width: calc(50% - 12px); }
     }
     @media (max-width: 480px) {
@@ -224,6 +264,28 @@
           </div>
           <div class="scrim" id="scrim" hidden><div class="jn" id="jn"></div><div class="js num" id="js"></div></div>
           <div class="line" id="line"></div>
+        </div>
+        <div class="card no-tv make" id="make" hidden>
+          <div class="make-head"><b>Print something</b><span id="mk-state"></span></div>
+          <label class="drop" id="drop">
+            <input type="file" id="mk-file" accept=".stl,.3mf,.obj,.step,.stp">
+            <span class="big">⬆️</span><span>Choose a 3D model</span><small>.stl · .3mf · .obj · .step</small>
+          </label>
+          <div id="mk-job" class="mk-grid" hidden>
+            <div class="mk-prev"><img id="mk-img" alt=""><div class="spin" id="mk-spin">Slicing…</div></div>
+            <div class="mk-side">
+            <div class="mk-name" id="mk-name"></div>
+            <div class="mk-stats num" id="mk-stats"></div>
+            <div class="mk-label">Quality</div>
+            <div class="seg" id="mk-q"></div>
+            <div class="mk-label">Filament</div>
+            <div class="chips" id="mk-slots"></div>
+            <label class="mk-sup"><input type="checkbox" id="mk-sup"> Supports, for parts that hang out in the air</label>
+            <button class="go" id="mk-send" disabled>📤 Send to the printer</button>
+            <button class="linkish" id="mk-new">Choose a different model</button>
+            <div class="msg" id="mk-msg"></div>
+            </div>
+          </div>
         </div>
         <div class="no-tv diary-wrap">
           <h2>Print diary</h2>
@@ -440,7 +502,7 @@
         '<div class="r">' + (sl.empty ? "slot " + sl.slot : sl.active ? "in use" : (sl.remain >= 0 ? sl.remain + "%" : "slot " + sl.slot)) + '</div></div>';
     }
 
-    var diaryKey = "";
+    var diaryKey = null;
     function diary(list) {
       var key = list.map(function (p) { return p.id; }).join(",");
       if (key === diaryKey) return;
@@ -509,6 +571,99 @@
         }).catch(function () { m.textContent = "Couldn't reach Sentinel."; m.className = "msg"; });
       };
     }
+
+    // ---- print something
+    var mk = { job: null, opts: null, quality: "standard", slot: "", supports: false, timer: null };
+    function mkSay(text, ok) { var m = $("mk-msg"); m.textContent = text || ""; m.className = "msg" + (ok ? " ok" : ""); }
+    function mkOptions() {
+      getJson("/api/3d/slicer").then(function (o) {
+        mk.opts = o;
+        $("make").hidden = !o.available;
+        if (!mk.slot) {
+          var act = o.slots.filter(function (s) { return s.active; })[0] || o.slots[0];
+          mk.slot = act ? act.id : "";
+        }
+        mkControls();
+      }).catch(function () {});
+    }
+    function mkControls() {
+      var o = mk.opts;
+      if (!o) return;
+      $("mk-q").innerHTML = o.qualities.map(function (q) {
+        return '<button data-q="' + esc(q[0]) + '" aria-pressed="' + (mk.quality === q[0]) + '">' + esc(q[1]) + '</button>';
+      }).join("");
+      $("mk-slots").innerHTML = o.slots.map(function (s) {
+        return '<button class="chip" data-slot="' + esc(s.id) + '" aria-pressed="' + (mk.slot === s.id) + '" title="' + esc(s.where) + '">' +
+          '<i style="background:' + esc(s.color || "#334") + '"></i>' + esc(s.label) + '</button>';
+      }).join("") || '<span class="mk-stats">No spools loaded in the AMS: it will slice for PLA.</span>';
+      $("mk-sup").checked = mk.supports;
+    }
+    function mkShow(j) {
+      var busy = j.state === "slicing" || j.state === "new";
+      $("drop").hidden = true; $("mk-job").hidden = false;
+      $("mk-name").textContent = j.name;
+      $("mk-spin").hidden = !busy;
+      $("mk-img").style.opacity = busy ? 0.25 : 1;
+      if (!busy && j.state === "ready") $("mk-img").src = "/api/3d/jobs/" + encodeURIComponent(j.id) + "/preview.png?t=" + Date.now();
+      var r = j.result;
+      $("mk-stats").textContent = busy ? "Bambu Studio is working out the layers…" : r ?
+        "⏱ " + dur(r.minutes) + " · " + r.grams + " g of " + (r.colour ? r.colour + " " : "") + r.filament +
+        (r.size_mm && r.size_mm[2] ? " · " + r.size_mm.join(" × ") + " mm" : "") + " · " + r.plate + (r.warning ? " · ⚠️ " + r.warning : "") : "";
+      $("mk-send").disabled = j.state !== "ready";
+      $("mk-send").textContent = j.state === "sending" ? "Sending…" : j.sent ? "✅ On the printer (send again)" : "📤 Send to the printer";
+      if (j.state === "failed") mkSay(j.message); else if (busy) mkSay("");
+      $("mk-state").textContent = busy ? "slicing" : "";
+    }
+    function mkPoll() {
+      clearTimeout(mk.timer);
+      if (!mk.job) return;
+      getJson("/api/3d/jobs/" + encodeURIComponent(mk.job)).then(function (j) {
+        mkShow(j);
+        if (j.state === "slicing" || j.state === "new" || j.state === "sending") mk.timer = setTimeout(mkPoll, 1000);
+      }).catch(function () { mkSay("That model has gone: choose it again."); });
+    }
+    function mkUpload(file) {
+      if (!file) return;
+      $("drop").hidden = true; $("mk-job").hidden = false;
+      $("mk-name").textContent = file.name; $("mk-spin").hidden = false; $("mk-img").removeAttribute("src");
+      $("mk-stats").textContent = "Uploading…"; mkSay("");
+      var q = "?quality=" + encodeURIComponent(mk.quality) + "&slot=" + encodeURIComponent(mk.slot) + "&supports=" + (mk.supports ? 1 : 0);
+      fetch("/api/3d/model" + q, { method: "POST", credentials: "same-origin", body: file,
+        headers: { "X-Sentinel-Request": "1", "X-File-Name": encodeURIComponent(file.name), "Content-Type": "application/octet-stream" } })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (r) {
+          if (!r.ok) { mkSay(r.d.error || "That didn't work."); $("mk-spin").hidden = true; $("mk-stats").textContent = ""; return; }
+          mk.job = r.d.id; mkPoll();
+        }).catch(function () { mkSay("Couldn't reach Sentinel."); $("mk-spin").hidden = true; });
+    }
+    function mkReslice() {
+      if (!mk.job) return;
+      mkControls();
+      post("/api/3d/jobs/" + encodeURIComponent(mk.job) + "/slice", { quality: mk.quality, slot: mk.slot, supports: mk.supports })
+        .then(function (r) { if (!r.ok) mkSay(r.d.error); mkPoll(); });
+    }
+    $("mk-file").onchange = function () { mkUpload(this.files[0]); this.value = ""; };
+    ["dragenter", "dragover"].forEach(function (t) { $("drop").addEventListener(t, function (e) { e.preventDefault(); $("drop").className = "drop over"; }); });
+    ["dragleave", "drop"].forEach(function (t) { $("drop").addEventListener(t, function () { $("drop").className = "drop"; }); });
+    $("drop").addEventListener("drop", function (e) { e.preventDefault(); if (e.dataTransfer.files.length) mkUpload(e.dataTransfer.files[0]); });
+    $("mk-q").onclick = function (e) {
+      var b = e.target.closest ? e.target.closest("button") : null;
+      if (b && b.getAttribute("data-q") && b.getAttribute("data-q") !== mk.quality) { mk.quality = b.getAttribute("data-q"); mkReslice(); }
+    };
+    $("mk-slots").onclick = function (e) {
+      var b = e.target.closest ? e.target.closest("button") : null;
+      if (b && b.getAttribute("data-slot") && b.getAttribute("data-slot") !== mk.slot) { mk.slot = b.getAttribute("data-slot"); mkReslice(); }
+    };
+    $("mk-sup").onchange = function () { mk.supports = this.checked; mkReslice(); };
+    $("mk-new").onclick = function () { mk.job = null; clearTimeout(mk.timer); $("mk-job").hidden = true; $("drop").hidden = false; mkSay(""); };
+    $("mk-send").onclick = function () {
+      if (!mk.job) return;
+      $("mk-send").disabled = true; $("mk-send").textContent = "Sending…"; mkSay("");
+      post("/api/3d/jobs/" + encodeURIComponent(mk.job) + "/send", {}).then(function (r) {
+        mkSay(r.ok ? r.d.message : r.d.error, r.ok); mkPoll();
+      }).catch(function () { mkSay("Couldn't reach Sentinel."); mkPoll(); });
+    };
+    if (!TV) { mkOptions(); setInterval(mkOptions, 30000); }
 
     function load() {
       getJson("/api/3d").then(function (d) {

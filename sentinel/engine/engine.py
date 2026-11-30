@@ -195,6 +195,9 @@ class Engine:
 
         self.printer3d = Printer3D(  # a Bambu 3D printer: the 3D printer page, its alerts, "how's the print going?"
             VIDEO_DIR, notify=self._printer3d_news, speak=lambda text: self.audio.speak(text) if self.audio else None)
+        from sentinel.engine.slicer import Slicer
+
+        self.slicer = Slicer(VIDEO_DIR, self.printer3d)  # a model -> Bambu Studio -> a print file on the printer
         from sentinel.engine.home_layout import HomeLayouts
 
         self.home_layouts = HomeLayouts(VIDEO_DIR)  # each login's home page tile order (press-and-hold to move)
@@ -542,6 +545,7 @@ class Engine:
 
         self.telegram.question_filter = self.commands.claims
         self.telegram.location_handler = self.family.on_telegram_pin
+        self.telegram.document_handler = self._telegram_file  # (a 3D model to print)
         self.telegram.text_interceptor = self.family.name_pinned_place
         self.telegram.switch_filter = self.switches.understands
         self.telegram.assistant_available = self.assistant.enabled
@@ -903,6 +907,79 @@ class Engine:
             if video:
                 self.telegram.send_video(chat_id, video, "🎞️ Timelapse")
 
+    def _telegram_file(self, chat_id: str, name: str, file_id: str, size: int) -> bool:
+        """A 3D model sent to the bot: slice it for the 3D printer and offer to send it there (other files: False)."""
+        from sentinel.engine.slicer import MODEL_TYPES
+
+        if os.path.splitext(name)[1].lower() not in MODEL_TYPES:
+            return False
+        if not self.printer3d.configured():
+            self.telegram.reply_to_chat(chat_id, "🧊 No 3D printer is connected yet (Home > 3D printer).")
+            return True
+        ok, why = self.slicer.available()
+        if not ok:
+            self.telegram.reply_to_chat(chat_id, "🧊 " + why)
+            return True
+        if size > 20 * 1024 * 1024:
+            self.telegram.reply_to_chat(chat_id, "🧊 Telegram only lets me fetch files up to 20 MB. Open the 3D "
+                                                 "printer page and choose it there instead.")
+            return True
+        self.telegram.reply_to_chat(chat_id, f"🧊 Slicing {name} for the {self.printer3d.name}…")
+        threading.Thread(target=self._slice_for_chat, args=(chat_id, None, name, file_id, ""), name="slice-telegram",
+                         daemon=True).start()
+        return True
+
+    def _slice_for_chat(self, chat_id: str, job_id: Optional[str], name: str, file_id: str, slot: str) -> None:
+        from sentinel.engine.slicer import colour_name, describe
+
+        if job_id is None:
+            data = self.telegram.download_file(file_id)
+            if not data:
+                self.telegram.reply_to_chat(chat_id, "🧊 I couldn't fetch that file from Telegram. Try again?")
+                return
+            ok, job_id = self.slicer.new_job(data, name, self.telegram.chat_names.get(chat_id, ""))
+            if not ok:
+                self.telegram.reply_to_chat(chat_id, "🧊 " + job_id)
+                return
+        self.slicer.slice(job_id, "standard", False, slot, wait=True)
+        job = self.slicer.job(job_id) or {}
+        result = job.get("result")
+        if not result:
+            self.telegram.reply_to_chat(chat_id, "🧊 " + (job.get("message") or "Slicing didn't work."))
+            return
+        caption = (f"🧊 {job['name']}: {describe(result)} On the {result['plate']}."
+                   + (f" ⚠️ {result['warning']}" if result.get("warning") else "") + "\nSend it to the printer?")
+        others = [s for s in self.slicer.options()["slots"] if s["id"] != result.get("spool")][:3]
+        buttons = [[("📤 Send to the printer", f"p3d:send:{job_id}")]]
+        if others:
+            buttons.append([(f"Use {s['label']}" + (f" ({colour_name(s['color'])})" if s["color"] else ""),
+                             f"p3d:slot:{job_id}:{s['id']}") for s in others])
+        buttons.append([("✖️ Not now", f"p3d:no:{job_id}")])
+        jpeg = self.slicer.preview_jpeg(job_id)
+        if jpeg:
+            self.telegram.send_photo_with_buttons(chat_id, jpeg, caption, buttons)
+        else:
+            self.telegram.send_text_with_buttons(chat_id, caption, buttons)
+
+    def _printer3d_button(self, chat_id: str, message_id: int, data: str, callback_id: str) -> bool:
+        m = re.fullmatch(r"p3d:(send|no|slot):([0-9a-f-]{15,30})(?::(\d+-\d+))?", data or "")
+        if not m:
+            return False
+        action, job_id, slot = m.groups()
+        self.telegram.edit_buttons(chat_id, message_id, [])
+        if action == "no":
+            self.telegram.answer_button(callback_id, "OK")
+            return True
+        if action == "slot":
+            self.telegram.answer_button(callback_id, "Slicing again")
+            threading.Thread(target=self._slice_for_chat, args=(chat_id, job_id, "", "", slot or ""),
+                             name="slice-telegram", daemon=True).start()
+            return True
+        self.telegram.answer_button(callback_id, "Sending")
+        ok, message = self.slicer.send(job_id)
+        self.telegram.reply_to_chat(chat_id, ("✅ " if ok else "⚠️ ") + message)
+        return True
+
     def _printer3d_reply(self, chat_id: str, _understood: Any, _text: str) -> None:
         answer = "🧊 " + self.printer3d.answer()
         jpeg = self.printer3d.camera.snapshot(wait=10.0) if self.printer3d.online else None
@@ -1017,6 +1094,8 @@ class Engine:
         if data == "pkg:got":
             self.telegram.answer_button(callback_id, "Got it")
             self.telegram.reply_to_chat(chat_id, self.news.packages_taken_in())
+            return
+        if self._printer3d_button(chat_id, message_id, data, callback_id):
             return
         if self.family.handle_button(chat_id, message_id, data, callback_id):
             return

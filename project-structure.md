@@ -48,6 +48,8 @@ sentinel-home/                         # repository root
     │   ├── printer3d.py               # The 3D printer page: a Bambu printer over its own local MQTT (status, merged
     │   │                              #   deltas) + chamber camera (RTSPS, on demand), commands, print diary with a
     │   │                              #   per-layer timelapse, alerts (started / first layer / paused / done / failed)
+    │   ├── slicer.py                  # A model (STL/3MF/OBJ/STEP) -> Bambu Studio CLI with flattened Bambu profiles ->
+    │   │                              #   a print file with Sentinel's own plate picture -> FTPS onto the printer
     │   ├── home_layout.py             # Each login's home page tile order (press-and-hold to move; home_layouts.json)
     │   ├── backup.py                  # Backup: nightly copy to a USB drive (databases, settings, photos, recent
     │   │                              #   video) and optionally the snapshot to another computer over SSH

@@ -84,6 +84,8 @@ class TelegramNotifier:
         # Set by the engine: a 📍 pin someone sent (chat_id, lat, lon, venue title) and a check that
         # may claim the next typed message (the pin's name); returns True when it handled the text.
         self.location_handler: Optional[Callable[[str, float, float, str], None]] = None
+        # (chat, file name, Telegram's file id, size): a file sent to the bot, like a 3D model to print; True = taken
+        self.document_handler: Optional[Callable[[str, str, str, int], bool]] = None
         self.text_interceptor: Optional[Callable[[str, str], bool]] = None
         self.update_settings(settings)
 
@@ -130,6 +132,7 @@ class TelegramNotifier:
             "- Show me the planes (on the TV) — a map of the planes near the house\n"
             "- How's the print going? / Is the 3D printer done? — the 3D printer's progress, with a camera picture\n"
             "- Show the 3D printer on the TV — its camera and progress full screen\n"
+            "- Send a 3D model file here (.stl, .3mf, .obj, .step, up to 20 MB) — sliced for the 3D printer, with a picture, time and filament; tap Send to put it on the printer\n"
             "- Let's play Yahtzee — the family dice game on the TV, with a QR code to join (if its address is set)\n"
             "- Soundbar volume up 3 times / Heater power — a button taught on the Remotes page (BroadLink)\n"            "- (voice) Volume up / Volume 50 (Jarvis's speaker) / Spotify up (the music) / Turn the Jabra down / Speak quieter — Jarvis's own speaker (the Jabra, in percent)\n"
             "- Set the heater to 70 / How warm is it inside? / Stop holding the temperature — the heater thermostat\n\n"
@@ -583,6 +586,19 @@ class TelegramNotifier:
                                action="listen")
                 self.location_handler(chat_id, lat, lon, title)
                 continue
+            doc = message.get("document")
+            if isinstance(doc, dict) and self.document_handler is not None and doc.get("file_id"):
+                name = str(doc.get("file_name") or "")[:200]
+                app_logger.log("info", "telegram_file_received", chat_id=chat_id, size=int(doc.get("file_size") or 0),
+                               kind=os.path.splitext(name)[1].lower()[:8], component="telegram", action="listen")
+                try:
+                    taken = self.document_handler(chat_id, name, str(doc["file_id"]), int(doc.get("file_size") or 0))
+                except Exception as e:  # (never stop listening over one file)
+                    app_logger.log("error", "telegram_file_failed", error_message=str(e)[:300], component="telegram",
+                                   action="listen")
+                    taken = True
+                if taken:
+                    continue
             if not text:
                 app_logger.log("info", "telegram_message_ignored", chat_id=chat_id,
                                reason="no text (photo, voice or sticker)", component="telegram", action="listen")
@@ -707,6 +723,25 @@ class TelegramNotifier:
             chat_id,
             f"Sentinel notifications paused for {minutes} minutes.",
         )
+
+    def download_file(self, file_id: str, max_bytes: int = 20 * 1024 * 1024) -> Optional[bytes]:
+        """A file someone sent the bot (the Bot API hands out files up to 20 MB); None if it can't be had."""
+        if not self.is_configured():
+            return None
+        try:
+            with urllib.request.urlopen(f"{self._api_url('getFile')}?{urllib.parse.urlencode({'file_id': file_id})}",
+                                        timeout=20) as response:
+                info = json.loads(response.read().decode("utf-8"))
+            path = str((info.get("result") or {}).get("file_path") or "")
+            if not info.get("ok") or not path:
+                return None
+            url = f"https://api.telegram.org/file/bot{urllib.parse.quote(self.bot_token, safe='')}/{urllib.parse.quote(path)}"
+            with urllib.request.urlopen(url, timeout=120) as response:
+                data = response.read(max_bytes + 1)
+            return data if len(data) <= max_bytes else None
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            app_logger.log("warning", "telegram_download_failed", component="telegram", action="download")
+            return None
 
     def send_location(self, chat_id: str, lat: float, lon: float) -> bool:
         """A map pin (Telegram shows a small map; tapping it opens the phone's maps app)."""

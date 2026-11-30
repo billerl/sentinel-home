@@ -669,6 +669,20 @@ Use this file as continuity across chats. At the **start** of a new session, ask
   printer's reply (same sequence_id) is checked: newer firmware may refuse non-Bambu clients without Developer Mode.
   "How's the print going?" (command "3d printer", voice late; Telegram adds a camera photo) and "show the 3D printer
   on the TV" (`_camera_page` -> `#map=printer` -> grid.js frames `/3d?tv=1`, Chrome-56-safe page).
+  **Slicing** (`sentinel/engine/slicer.py`, Engine.slicer): Bambu Studio's CLI (Flathub `com.bambulab.BambuStudio`
+  --user, or `bambu-studio` on PATH; this PC: 2.9.2 flatpak) with Bambu's system profiles FLATTENED (the CLI wants
+  whole profiles; `inherits` chains resolved in `Profiles`): machine "Bambu Lab <model> <nozzle> nozzle", process by
+  quality (default = the machine's default_print_profile), filament by the AMS spool's tray_info_idx = filament_id
+  (else "Generic <type>"), `curr_bed_type` = Textured PEI Plate unless the filament's textured_plate_temp is 0 (PETG on
+  the default plate failed "Filaments are not compatible with the plate type"). Args: --orient 1 --arrange 1
+  --slice 0 --export-3mf; DISPLAY removed (the CLI's own plate picture fails anyway: it asks GLFW for OpenGL "3.5"),
+  so `render_preview` draws one from the sliced 3MF's mesh (painter's algorithm, OpenCV) -> preview.png + put in the
+  file as Metadata/plate_1.png. Benchy: 10 s. Send = implicit FTPS (990, TLS session reuse for data) to the printer's
+  storage; 553 "Could not create file" = no USB stick (seen 2026-11-29: the X2D had none). Starting the print is left to
+  the printer's screen (no project_file MQTT command: may need Developer Mode, and someone should check the plate).
+  Jobs in recorded_videos/printer3d/jobs/<id> (newest 30), in memory only. Page card "Print something"; Telegram:
+  `TelegramNotifier.document_handler` -> `Engine._telegram_file` (download_file, 20 MB Bot API limit) -> photo +
+  buttons p3d:send / p3d:slot (re-slice with another spool) / p3d:no.
 - **Planes overhead** (2026-11-10; `sentinel/engine/planes.py`, `templates/planes.html`, `/planes`, `/api/planes`):
   "what plane is that?" / "any planes around?" (command "planes", voice stage late) and "show me the planes" on the
   TV (`_camera_page` -> `#map=planes`; grid.js opens `/planes` instead of `/where`). Positions: adsb.lol
