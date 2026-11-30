@@ -7,6 +7,11 @@
   the slicer's library, sliced and put on the printer straight away (putting a file there is harmless).
 - Starting is always a separate tap under a fresh camera picture of the plate: nothing starts from a voice alone
   (someone may have left a part on the plate).
+
+Claude mode (the default since 2026-11-30, setting printer3d_slicing): Sentinel is the middle man. The model is kept
+in the library and the request goes to Claude as a line in claude-notes.md; Claude slices it in Bambu Studio and
+sends it from there (the only way a print can start remotely: the printer refuses Sentinel's own start). "3D print
+a hook for the leash" with no model behind it goes to Claude too, to design. Setting "sentinel" = the old way above.
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sentinel.engine.slicer import MODEL_TYPES, colour_name, describe
+from sentinel.logging_utils import app_logger
 
 # "print the shelf bracket (again) (in black with fuzzy skin)", "3D print me another benchy", "print two more hooks"
 PRINT_REQUEST = re.compile(r"^(?:hey |ok |okay )?(?:(?:can|could|would) you |please |go ahead and )*"
@@ -25,8 +31,30 @@ TELEGRAM_FILE_LIMIT = 20 * 1024 * 1024
 
 
 class PrintChat:
-    def __init__(self, printer: Any, slicer: Any, telegram: Any, speak: Callable[[str], Any]) -> None:
+    def __init__(self, printer: Any, slicer: Any, telegram: Any, speak: Callable[[str], Any],
+                 to_claude: Optional[Callable[[str], Any]] = None,
+                 use_claude: Optional[Callable[[], bool]] = None) -> None:
         self.printer, self.slicer, self.telegram, self.speak = printer, slicer, telegram, speak
+        self.to_claude = to_claude
+        self._use_claude = use_claude
+
+    def claude_mode(self) -> bool:
+        """Claude slices and prints (Sentinel only passes the request on)."""
+        return self.to_claude is not None and (self._use_claude is None or bool(self._use_claude()))
+
+    def hand_to_claude(self, what: str, model_id: str = "", words: str = "", source: str = "", who: str = "") -> str:
+        """Pass a print (or design) request to Claude; the words to tell the person."""
+        parts = [f"3D PRINT REQUEST ({source}{', from ' + who if who else ''}): {what}"]
+        if model_id:
+            parts.append(f"model file: {self.slicer.model_file(model_id)}")
+        if words:
+            parts.append(f'they said: "{words}"')
+        parts.append("slice it in Bambu Studio, check it, send it to the printer; reply via claude-reply.txt"
+                     if model_id else "design it (SolidCraft), slice in Bambu Studio, send; reply via claude-reply.txt")
+        self.to_claude(" | ".join(parts))
+        app_logger.log("info", "printer3d_to_claude", component="printer3d", action="handoff", has_model=bool(model_id))
+        return "Claude will " + ("slice it and send it to the printer" if model_id else "design it and print it") + \
+            ". You'll get the print-started message when it begins."
 
     # ---- a file sent to the bot
     def on_file(self, chat_id: str, name: str, file_id: str, size: int, caption: str = "") -> bool:
@@ -35,13 +63,18 @@ class PrintChat:
         if not self.printer.configured():
             self.telegram.reply_to_chat(chat_id, "🧊 No 3D printer is connected yet (Home > 3D printer).")
             return True
-        ok, why = self.slicer.available()
-        if not ok:
-            self.telegram.reply_to_chat(chat_id, "🧊 " + why)
-            return True
+        if not self.claude_mode():
+            ok, why = self.slicer.available()
+            if not ok:
+                self.telegram.reply_to_chat(chat_id, "🧊 " + why)
+                return True
         if size > TELEGRAM_FILE_LIMIT:
             self.telegram.reply_to_chat(chat_id, "🧊 Telegram only lets me fetch files up to 20 MB. Open the 3D "
                                                  "printer page and choose it there instead.")
+            return True
+        if self.claude_mode():
+            threading.Thread(target=self._file_to_claude, args=(chat_id, name, file_id, caption or ""),
+                             name="print-to-claude", daemon=True).start()
             return True
         self.telegram.reply_to_chat(chat_id, f"🧊 Slicing {name} for the {self.printer.name}…")
         threading.Thread(target=self._from_telegram, args=(chat_id, name, file_id, caption or ""),
@@ -58,6 +91,18 @@ class PrintChat:
             self.telegram.reply_to_chat(chat_id, "🧊 " + job_id)
             return
         self._slice_and_offer([chat_id], job_id, words=words)
+
+    def _file_to_claude(self, chat_id: str, name: str, file_id: str, words: str) -> None:
+        data = self.telegram.download_file(file_id)
+        if not data:
+            self.telegram.reply_to_chat(chat_id, "🧊 I couldn't fetch that file from Telegram. Try again?")
+            return
+        ok, model_id = self.slicer.keep(data, name)
+        if not ok:
+            self.telegram.reply_to_chat(chat_id, "🧊 " + model_id)
+            return
+        said = self.hand_to_claude(name, model_id, words.strip(), "Telegram", self.telegram.chat_names.get(chat_id, ""))
+        self.telegram.reply_to_chat(chat_id, f"🧊 Got {name}. I've passed it to Claude. {said}")
 
     def _slice_and_offer(self, chats: List[str], job_id: str, words: str = "", slot: str = "",
                          quality: Optional[str] = None, supports: Optional[bool] = None) -> None:
@@ -147,7 +192,7 @@ class PrintChat:
         return True, message
 
     # ---- "print the shelf bracket again with fuzzy skin"
-    def understood(self, text: str) -> Optional[Tuple[Dict[str, Any], str]]:
+    def understood(self, text: str) -> Optional[Tuple[Optional[Dict[str, Any]], str]]:
         """(the kept model, the rest in plain words) when the text asks to print one by name; else None."""
         if not self.printer.configured():
             return None
@@ -160,14 +205,26 @@ class PrintChat:
             meta, score = self.slicer.match_model(" ".join(words[:k]))
             if meta is not None and score > best_score:
                 best, best_score, best_k = meta, score, k
-        if best is None:
+        if best is None:  # (nothing kept by that name: a "3D print a ..." is a new part for Claude to design)
+            if self.claude_mode() and re.search(r"\b(?:3 ?d|three d)\b", text, re.I):
+                return None, m.group("rest").strip()
             return None
         rest = " ".join(words[best_k:])
         rest = re.sub(r"^(?:again|one more time|another one)\b\s*", "", rest)
         return best, rest
 
-    def print_by_name(self, understood: Tuple[Dict[str, Any], str], chats: List[str], spoken: bool) -> str:
+    def print_by_name(self, understood: Tuple[Optional[Dict[str, Any]], str], chats: List[str], spoken: bool) -> str:
         meta, words = understood
+        if self.claude_mode():
+            source = "Jarvis" if spoken else "Telegram"
+            if meta is None:
+                return "I've asked Claude to make that. " + self.hand_to_claude(words, source=source)
+            last = meta.get("last") or {}
+            said = " ".join(w for w in (words, "" if words else last.get("words") or "") if w)
+            return (f"I've asked Claude to print {meta['name'].replace('_', ' ')}. "
+                    + self.hand_to_claude(meta["name"], meta["id"], said, source))
+        if meta is None:
+            return "I don't have a model by that name: send me the file."
         ok, why = self.slicer.available()
         if not ok:
             return why

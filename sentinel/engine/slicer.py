@@ -595,6 +595,21 @@ class Slicer:
                 best, best_score = meta, score
         return (best, best_score) if best_score >= 0.72 else (None, 0.0)
 
+    def keep(self, data: bytes, filename: str) -> Tuple[bool, str]:
+        """Only keep a model in the library (Claude slices it, not Sentinel): (True, its id) or (False, why)."""
+        ext = os.path.splitext(filename or "")[1].lower()
+        if ext not in MODEL_TYPES:
+            return False, "Send a 3D model: an .stl, .3mf, .obj or .step file."
+        if not data or len(data) > MAX_MODEL_BYTES:
+            return False, "That file is empty or too big (200 MB at most)."
+        mid = self._keep_model(data, safe_name(filename), ext)
+        app_logger.log("info", "slicer_model_kept", size=len(data), kind=ext, component="slicer", action="keep")
+        return True, mid
+
+    def model_file(self, model_id: str) -> str:
+        meta = next((m for m in self.models() if m["id"] == model_id), None)
+        return os.path.join(self.models_dir, model_id, "model" + (meta or {}).get("ext", ".stl"))
+
     # ---- jobs
     def new_job(self, data: bytes, filename: str, who: str = "") -> Tuple[bool, str]:
         ext = os.path.splitext(filename or "")[1].lower()

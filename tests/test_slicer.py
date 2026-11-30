@@ -403,6 +403,58 @@ class TestPrintChat(TestJobs):
         self.assertFalse(self.chat.on_file("42", "letter.pdf", "F2", 1000))
 
 
+class TestPrintChatClaude(TestJobs):
+    """Claude mode (the default): Sentinel keeps the model and passes the request on; it slices nothing itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.tg = FakeTelegram()
+        self.notes = []
+        self.chat = PrintChat(self.s.printer, self.s, self.tg, lambda t: None, to_claude=self.notes.append)
+        self.s.new_job(b"solid a", "Shelf_bracket_v2.stl")
+
+    def no_slicing(self):
+        return mock.patch.object(self.s, "slice", side_effect=AssertionError("Sentinel sliced"))
+
+    def test_a_file_goes_to_claude_with_its_words(self):
+        self.tg.download_file = lambda file_id: b"solid x"
+        self.tg.chat_names = {"42": "Sam"}
+        with self.no_slicing(), mock.patch("sentinel.engine.print_chat.threading.Thread",
+                                           lambda target, args=(), **k: mock.Mock(start=lambda: target(*args))):
+            self.assertTrue(self.chat.on_file("42", "Hook.stl", "F1", 1000, "black,\nfuzzy skin"))
+        self.assertEqual(len(self.notes), 1)
+        note = self.notes[0]
+        self.assertIn("Hook.stl", note)
+        self.assertIn("from Sam", note)
+        self.assertIn('they said: "black,\nfuzzy skin"', note)
+        path = note.split("model file: ")[1].split(" |")[0]
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"solid x")  # (kept in the library: "print the hook again" works later)
+        self.assertIn("passed it to Claude", self.tg.out[-1][1][1])
+
+    def test_print_again_by_name(self):
+        understood = self.chat.understood("print the shelf bracket again in black")
+        with self.no_slicing():
+            reply = self.chat.print_by_name(understood, ["42"], spoken=True)
+        self.assertIn("asked Claude to print Shelf bracket v2", reply)
+        self.assertIn('they said: "in black"', self.notes[0])
+        self.assertIn("(Jarvis)", self.notes[0])
+
+    def test_a_new_part_is_for_claude_to_design(self):
+        understood = self.chat.understood("3D print a hook for the dog leash")
+        self.assertEqual(understood, (None, "a hook for the dog leash"))
+        reply = self.chat.print_by_name(understood, ["42"], spoken=False)
+        self.assertIn("design it", reply)
+        self.assertNotIn("model file", self.notes[0])
+        self.assertIsNone(self.chat.understood("print my boarding pass"))  # (paper: the DeskJet's, not this)
+
+    def test_setting_sentinel_slices_here_again(self):
+        chat = PrintChat(self.s.printer, self.s, self.tg, lambda t: None, to_claude=self.notes.append,
+                         use_claude=lambda: False)
+        self.assertFalse(chat.claude_mode())
+        self.assertIsNone(chat.understood("3D print a hook for the dog leash"))
+
+
 class TestUpload(unittest.TestCase):
     def test_no_usb_stick_is_explained(self):
         with mock.patch.object(slicer._ImplicitFTPS, "connect"), mock.patch.object(slicer._ImplicitFTPS, "login"), \

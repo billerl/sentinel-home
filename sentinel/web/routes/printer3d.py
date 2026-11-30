@@ -97,6 +97,23 @@ def register(app: Flask, ctx: WebContext) -> None:
             return jsonify({"error": "configuration unavailable"}), 503
         return jsonify(engine.slicer.options())
 
+    def _claude_words(choices) -> str:
+        """The page's choices, in words for Claude (the quality, the spool, supports, and the words box)."""
+        out = []
+        quality = str(choices.get("quality") or "")[:10]
+        if quality and quality != "standard":
+            out.append(quality + " quality")
+        slot = str(choices.get("slot") or "")[:8]
+        spool = next((s for s in engine.slicer.options()["slots"] if s["id"] == slot), None) if slot else None
+        if spool:
+            out.append(f"{spool['colour'] or ''} {spool['type']} ({spool['where']})".strip())
+        if str(choices.get("supports")) in ("1", "True", "true"):
+            out.append("supports")
+        words = unquote(str(choices.get("words") or ""))[:300].strip()
+        if words:
+            out.append(words)
+        return ", ".join(out)
+
     @app.route("/api/3d/model", methods=["POST"])
     def api_printer3d_model():
         """The model file itself is the request body (like the Print page's upload: the custom header still can't
@@ -111,11 +128,18 @@ def register(app: Flask, ctx: WebContext) -> None:
         request.max_content_length = MAX_MODEL_BYTES + 1024
         if (request.content_length or 0) > MAX_MODEL_BYTES:
             return _result(False, "That file is too big (200 MB at most).")
+        args = request.args
+        if engine.print_chat.claude_mode():  # (Claude slices and sends it; Sentinel only passes it on)
+            name = unquote(request.headers.get("X-File-Name", ""))[:200]
+            ok, model_id = engine.slicer.keep(request.get_data(cache=False), name)
+            if not ok:
+                return _result(False, model_id)
+            said = engine.print_chat.hand_to_claude(name, model_id, _claude_words(args), "the 3D printer page", _who())
+            return jsonify({"ok": True, "claude": True, "message": f"Passed to Claude. {said}"})
         ok, job_id = engine.slicer.new_job(request.get_data(cache=False),
                                            unquote(request.headers.get("X-File-Name", ""))[:200], _who())
         if not ok:
             return _result(False, job_id)
-        args = request.args
         engine.slicer.slice(job_id, args.get("quality", "standard")[:10], args.get("supports") == "1",
                             args.get("slot", "")[:8], unquote(args.get("words", ""))[:300])
         return jsonify({"ok": True, "id": job_id})
@@ -127,6 +151,13 @@ def register(app: Flask, ctx: WebContext) -> None:
         if err:
             return err
         body = request.get_json(silent=True) or {}
+        if engine.print_chat.claude_mode():
+            meta = next((m for m in engine.slicer.models() if m["id"] == model_id[:60]), None)
+            if meta is None:
+                return _result(False, "I don't have that model any more: send it again.")
+            said = engine.print_chat.hand_to_claude(meta["name"], meta["id"], _claude_words(body),
+                                                    "the 3D printer page", _who())
+            return jsonify({"ok": True, "claude": True, "message": f"Passed to Claude. {said}"})
         ok, job_id = engine.slicer.job_from_model(model_id[:60], _who())
         if not ok:
             return _result(False, job_id)

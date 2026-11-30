@@ -665,6 +665,10 @@
         if (j.state === "slicing" || j.state === "new" || j.state === "sending") mk.timer = setTimeout(mkPoll, 1000);
       }).catch(function () { mkSay("That model has gone: choose it again."); });
     }
+    function mkClaude(message) {  // (Claude slices and sends it: nothing more to do here)
+      $("mk-spin").hidden = true; $("mk-stats").textContent = "🤖 With Claude"; $("mk-send").disabled = true;
+      $("mk-start").hidden = true; $("mk-unlock").hidden = true; mkSay(message, true);
+    }
     function mkUpload(file) {
       if (!file) return;
       $("drop").hidden = true; $("mk-models").hidden = true; $("mk-job").hidden = false;
@@ -677,6 +681,7 @@
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
         .then(function (r) {
           if (!r.ok) { mkSay(r.d.error || "That didn't work."); $("mk-spin").hidden = true; $("mk-stats").textContent = ""; return; }
+          if (r.d.claude) { mkClaude(r.d.message); return; }
           mk.job = r.d.id; mkPoll();
         }).catch(function () { mkSay("Couldn't reach Sentinel."); $("mk-spin").hidden = true; });
     }
@@ -714,6 +719,7 @@
       post("/api/3d/models/" + encodeURIComponent(b.getAttribute("data-model")) + "/job",
         { quality: mk.quality, slot: mk.slot, supports: mk.supports, words: mk.words }).then(function (r) {
           if (!r.ok) { mkSay(r.d.error); $("mk-spin").hidden = true; return; }
+          if (r.d.claude) { mkClaude(r.d.message); return; }
           mk.job = r.d.id; mkPoll();
         });
     };

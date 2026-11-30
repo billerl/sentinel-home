@@ -246,7 +246,10 @@ class Engine:
 
         self.print_chat = PrintChat(  # 3D prints from Telegram files and "print the bracket again" (print_chat.py)
             self.printer3d, self.slicer, self.telegram,
-            speak=lambda text: self.audio.speak(text) if self.audio is not None else None)
+            speak=lambda text: self.audio.speak(text) if self.audio is not None else None,
+            # (user 2026-11-30: Claude slices and prints, Sentinel passes the requests on; "sentinel" = slice here)
+            to_claude=self.note_for_claude,
+            use_claude=lambda: str(self.settings.get("printer3d_slicing") or "claude") != "sentinel")
         self.weather = WeatherService(self.settings, os.path.join(VIDEO_DIR, "weather_cache.json"))
         from sentinel.engine.cars import Cars
 
@@ -1432,6 +1435,14 @@ class Engine:
         text = (text or "").strip()
         if not text:
             return "I didn't catch anything, so I didn't save a note."
+        self.note_for_claude(text)
+        for chat_id in self.telegram.chat_ids:
+            self.telegram.reply_to_chat(chat_id, f"📝 Note for Claude (as Jezebel heard it):\n{text}")
+        return "Got it, I've saved that for Claude."
+
+    def note_for_claude(self, text: str) -> None:
+        """One line in claude-notes.md (a running Claude session watches the file and picks it up)."""
+        text = re.sub(r"\s+", " ", text or "").strip()
         os.makedirs(os.path.dirname(self.NOTES_FILE), exist_ok=True)
         new = not os.path.exists(self.NOTES_FILE)
         with open(self.NOTES_FILE, "a", encoding="utf-8") as f:
@@ -1440,9 +1451,6 @@ class Engine:
                         "move finished ones under ## Done.\n\n## To do\n")
             f.write(f"- {time.strftime('%Y-%m-%d %H:%M')} — {text}\n")
         app_logger.log("info", "claude_note_saved", length=len(text), component="voice", action="note")
-        for chat_id in self.telegram.chat_ids:
-            self.telegram.reply_to_chat(chat_id, f"📝 Note for Claude (as Jezebel heard it):\n{text}")
-        return "Got it, I've saved that for Claude."
 
     REPLY_FILE = os.path.join(os.path.dirname(NOTES_FILE), "claude-reply.txt")
 
