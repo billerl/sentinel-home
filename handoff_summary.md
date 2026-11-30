@@ -650,6 +650,25 @@ Use this file as continuity across chats. At the **start** of a new session, ask
   registration; military grey), crossing west->east or east->west as it really flies, contrail above 25,000 ft, and a
   card (airline + number or registration, type, from -> to, height, mph, heading). One at a time (queued).
   Costs: one adsb.lol call per 10 s while a TV shows the camera page (the Fire TV kiosk: all day).
+- **3D printer** (2026-11-29; `sentinel/engine/printer3d.py`, `routes/printer3d.py`, `templates/printer3d.html`, `/3d`):
+  a Bambu Lab printer, kept OFF the security camera grid on purpose (its own page + Home tile 🧊). All local: MQTT 3.1.1
+  over TLS on 8883 (user `bblp`, password = the access code from the printer's Settings > LAN Only screen; the
+  printer's certificate is signed by Bambu's own CA, so it isn't verified; the serial = the certificate's subject CN,
+  needed for the topics `device/<serial>/report|request`). A small hand-written client (no new dependency): CONNECT,
+  SUBSCRIBE, PINGREQ every 30 s, `pushall` on connect and every 5 min; the printer sends deltas, merged into one state
+  (`merge`). Camera: `rtsps://bblp:<code>@<ip>:322/streaming/live/1` (only with "LAN Only Liveview" on), opened by
+  `PrinterCamera` only while the page asks for pictures (25 s linger) or a print runs; ~30% of one core while open
+  (1080p decode + 3 JPEGs/s). Config in `recorded_videos/bambu.json` (mode 600; setup card on the page, admins only;
+  the code is never sent back to the page). Diary (`recorded_videos/printer3d/journal.json` + `prints/<id>/`): a job
+  starts when gcode_state goes PREPARE/RUNNING with a new subtask (no "started" message for one already running when
+  Sentinel connects; a restart mid-print carries on from the saved `current`); one camera picture per layer
+  (every N layers so ~420 at most) -> `timelapse.mp4` with the bundled ffmpeg (libx264) when it ends + `cover.jpg`.
+  Alerts (`Engine._printer3d_news`: Telegram photo then video, + Hear alerts): started (with ETA), first layer done
+  (photo), paused unless by someone (stg_cur 16) or from the page, finished / failed (spoken 7-22 h), stopped
+  (print_error 0x0300400C or the page's Stop: Telegram only). Commands: ledctrl, pause/resume/stop, print_speed; the
+  printer's reply (same sequence_id) is checked: newer firmware may refuse non-Bambu clients without Developer Mode.
+  "How's the print going?" (command "3d printer", voice late; Telegram adds a camera photo) and "show the 3D printer
+  on the TV" (`_camera_page` -> `#map=printer` -> grid.js frames `/3d?tv=1`, Chrome-56-safe page).
 - **Planes overhead** (2026-11-10; `sentinel/engine/planes.py`, `templates/planes.html`, `/planes`, `/api/planes`):
   "what plane is that?" / "any planes around?" (command "planes", voice stage late) and "show me the planes" on the
   TV (`_camera_page` -> `#map=planes`; grid.js opens `/planes` instead of `/where`). Positions: adsb.lol

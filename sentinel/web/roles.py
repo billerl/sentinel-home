@@ -110,6 +110,9 @@ ACCESS: Dict[str, Rule] = {
     "voice_clip": USER,  # what a voice request sounded like (the timeline's Voice row; guests don't see that row)
     # print: a PDF or photo to the household printer
     "print_page": USER, "api_print": USER, "api_print_send": USER, "api_print_cancel": USER,
+    # 3D printer: watch it, pause/stop/light/speed; connecting it (its access code) is the admins'
+    "printer3d_page": USER, "api_printer3d": USER, "api_printer3d_camera": USER, "api_printer3d_action": USER,
+    "printer3d_print_file": USER, "api_printer3d_setup": ADMIN,
     # routines: a user makes and changes only their own (checked in the route)
     "routines_page": USER, "api_routines": USER, "api_routines_save": USER, "api_routines_check": USER,
     "api_routines_action": USER,
@@ -183,7 +186,7 @@ CHANGES: Dict[str, Union[str, Callable[[Dict[str, Any], Dict[str, Any]], Optiona
     "api_location_alerts": "Switched arrival alerts",
     "api_routines_save": "Saved a routine",
     "api_routines_action": _action({"enable": "Switched a routine on or off", "delete": "Deleted a routine"}),
-    "api_settings": "Changed settings", "api_backup": "Backup: started one or chose a drive",
+    "api_settings": "Changed settings", "api_printer3d_setup": "Connected the 3D printer", "api_backup": "Backup: started one or chose a drive",
     "api_change_password": "Changed their password",
     "api_switches_rename": "Renamed a switch",
     "api_wifi_motion_rename": "Renamed a sensor path", "api_wifi_motion_board": _board,

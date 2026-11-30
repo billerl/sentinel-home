@@ -191,6 +191,10 @@ class Engine:
         from sentinel.engine.printing import Printer
 
         self.printer = Printer((self.settings.get("printing") or {}).get("queue"))  # the Print page (CUPS)
+        from sentinel.engine.printer3d import Printer3D
+
+        self.printer3d = Printer3D(  # a Bambu 3D printer: the 3D printer page, its alerts, "how's the print going?"
+            VIDEO_DIR, notify=self._printer3d_news, speak=lambda text: self.audio.speak(text) if self.audio else None)
         from sentinel.engine.home_layout import HomeLayouts
 
         self.home_layouts = HomeLayouts(VIDEO_DIR)  # each login's home page tile order (press-and-hold to move)
@@ -534,6 +538,7 @@ class Engine:
         self.camera_lights.start()
         self.switches.start()
         self.wifi_motion.start()
+        self.printer3d.start()
 
         self.telegram.question_filter = self.commands.claims
         self.telegram.location_handler = self.family.on_telegram_pin
@@ -577,6 +582,7 @@ class Engine:
         self.camera_lights.stop()
         self.switches.stop()
         self.wifi_motion.stop()
+        self.printer3d.stop()
         self._stop_camera_ears()
         self._stop_voice()
         self.spotify_player.stop()
@@ -809,6 +815,7 @@ class Engine:
         from sentinel.engine.mesh import read_command
         from sentinel.engine.packages import TAKEN_IN
         from sentinel.engine.planes import plane_question
+        from sentinel.engine.printer3d import printer_question
         from sentinel.engine.questions import household_question
         from sentinel.engine.recap import RECAP
         from sentinel.engine.recipes import can_make_command, cooking_command, is_video_link, save_link_command
@@ -875,10 +882,34 @@ class Engine:
             "planes", plane_question, lambda kind, _t: self.planes.answer(kind),
             speak=lambda said: to_speech(said.replace("• ", ""), max_lines=6, max_chars=600), voice_stage="late",
             prefix="✈️ ", log_kind=lambda kind: "planes_" + kind))
+        commands.add(Command(  # "how's the print going?": the 3D printer (Telegram gets a camera picture with it)
+            "3d printer", lambda t: True if printer_question(t) else None, lambda _m, _t: self.printer3d.answer(),
+            speak=lambda said: said.replace("X2D", "X 2 D"), voice_stage="late", telegram=self._printer3d_reply,
+            log_kind=lambda _m: "printer3d", claim_if=self.printer3d.configured))
         commands.add(Command(
             "movement inside", self._indoor_question, lambda _m, t: self.wifi_motion.answer(t),
             speak=to_speech, voice_stage="late", log_kind=lambda _m: "indoor"))
         return commands
+
+    def _printer3d_news(self, text: str, jpeg: Optional[bytes], video: Optional[str]) -> None:
+        """The 3D printer's started / first layer / paused / finished news: Telegram (photo, then the timelapse)
+        and the browsers that read alerts out."""
+        self.heard.add(text)
+        for chat_id in self.telegram.unpaused_chats():
+            if jpeg:
+                self.telegram.send_photo(chat_id, jpeg, text)
+            else:
+                self.telegram.reply_to_chat(chat_id, text)
+            if video:
+                self.telegram.send_video(chat_id, video, "🎞️ Timelapse")
+
+    def _printer3d_reply(self, chat_id: str, _understood: Any, _text: str) -> None:
+        answer = "🧊 " + self.printer3d.answer()
+        jpeg = self.printer3d.camera.snapshot(wait=10.0) if self.printer3d.online else None
+        if jpeg:
+            self.telegram.send_photo(chat_id, jpeg, answer)
+        else:
+            self.telegram.reply_to_chat(chat_id, answer)
 
     def _remote_button(self, remotes: Tuple[str, ...], buttons: Tuple[str, ...], times: int = 1) -> bool:
         """Press a taught BroadLink button by name (a remote called "Soundbar", its "Volume up"): True when pressed."""
@@ -1653,6 +1684,10 @@ class Engine:
 
         if plane_map_words(words):  # "show me the planes": the plane map (sentinel/engine/planes.py)
             return "the plane map", "#map=planes"
+        from sentinel.engine.printer3d import SHOW_WORDS as PRINTER_WORDS
+
+        if PRINTER_WORDS.match(words.strip()) and self.printer3d.configured():  # "show the 3D printer on the TV"
+            return "the 3D printer", "#map=printer"
         if GAME_WORDS.match(words.strip()) and str(self.settings.get("games_url") or "").strip():
             return "the dice game", "#map=game"  # the family dice game's TV page (settings games_url)
         if DARTS_WORDS.match(words.strip()) and str(self.settings.get("darts_url") or "").strip():

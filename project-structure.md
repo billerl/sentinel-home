@@ -45,6 +45,9 @@ sentinel-home/                         # repository root
     │   │                              #   or family) in "Family Photos" on the drive; index (photos.db), thumbnails cache
     │   ├── printing.py                # The Print page: a PDF/photo to the computer's default printer (CUPS lp), the
     │   │                              #   printer's own paper/ink/state (ipptool) in plain words, jobs sent, stop one
+    │   ├── printer3d.py               # The 3D printer page: a Bambu printer over its own local MQTT (status, merged
+    │   │                              #   deltas) + chamber camera (RTSPS, on demand), commands, print diary with a
+    │   │                              #   per-layer timelapse, alerts (started / first layer / paused / done / failed)
     │   ├── home_layout.py             # Each login's home page tile order (press-and-hold to move; home_layouts.json)
     │   ├── backup.py                  # Backup: nightly copy to a USB drive (databases, settings, photos, recent
     │   │                              #   video) and optionally the snapshot to another computer over SSH
@@ -113,7 +116,7 @@ sentinel-home/                         # repository root
     │   ├── map_tiles.py               # Location map pictures fetched by Sentinel and kept a week (the TV browser was turned away)
     │   ├── routes/                    # Pages + API, one module per area, each with register(app, ctx):
     │   │                              #   signin, live, cameras, recordings, family, vehicles, switches (+ TV
-    │   │                              #   remote), spotify, sensors, house, routines, settings, mesh, recipes, notes, photos, printing, talk,
+    │   │                              #   remote), spotify, sensors, house, routines, settings, mesh, recipes, notes, photos, printing, printer3d, talk,
     │   │                              #   things (Sortify), offline (Offline helper + the /library pages, passed through from kiwix-serve)
     │   ├── auth.py                    # Bcrypt login, sessions (saved as hashes in .web_sessions.json),
     │   │                              #   lockout / backoff, QR sign-in pairing for TVs
@@ -138,6 +141,7 @@ sentinel-home/                         # repository root
     │                                  #   mesh (Mesh chat: conversations, invite QR codes, radios heard),
     │                                  #   recipes (recipe box, one recipe, cooking mode),
     │                                  #   remotes (learned IR/RF buttons: teach, press, rename), notes (private notes, shared lists),
+    │                                  #   printer3d (`/3d`: the 3D printer's camera, progress, filament, diary; ?tv=1 = TV layout),
     │                                  #   print (upload a PDF or photo to print), photos (folders, albums, viewer),
     │                                  #   lost (Pet tracker: live collar map, recall beep, search on/off, show on a TV),
     │                                  #   where (full-screen "where is everyone" map for a TV, pictures as pins)

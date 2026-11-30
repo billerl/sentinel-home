@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#001525">
+  <title>3D printer - Sentinel</title>
+  <style>
+    /* Written for the Samsung TV's old browser too (Chrome 56): flexbox with margins, no grid/gap/inset/aspect-ratio. */
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { color-scheme: dark; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; color: #cfe;
+           background: #000 radial-gradient(1200px 500px at 30% -10%, #062433 0%, rgba(0,0,0,0) 70%) no-repeat; min-height: 100vh; }
+    a { color: #00e5e5; }
+    header { position: sticky; top: 0; z-index: 10; background: rgba(12,16,20,0.92); border-bottom: 1px solid #033; }
+    .bar { display: flex; align-items: center; height: 48px; padding: 0 16px; max-width: 1240px; margin: 0 auto; }
+    .bar a { text-decoration: none; font-size: 0.9rem; margin-right: 14px; }
+    h1 { font-size: 1.05rem; margin: 0; flex: 1; color: #00e5e5; font-weight: 650; letter-spacing: 0.01em; }
+    .bar .net { font-size: 0.8rem; color: #6f97a5; }
+    main { max-width: 1240px; margin: 0 auto; padding: 16px 16px 60px; }
+    .cols { display: flex; align-items: flex-start; }
+    .left { flex: 1 1 auto; min-width: 0; }
+    .right { flex: 0 0 380px; margin-left: 18px; }
+    h2 { font-size: 0.78rem; color: #6f97a5; font-weight: 650; margin: 22px 2px 10px; text-transform: uppercase; letter-spacing: 0.08em; }
+    .card { background: linear-gradient(180deg, #0c151c, #091015); border: 1px solid #16303a; border-radius: 16px; padding: 16px; margin-bottom: 14px; }
+    button, input { font: inherit; }
+    button { cursor: pointer; border-radius: 11px; border: 1px solid #1d3a44; background: #0c151c; color: #cfe; padding: 9px 14px; min-height: 44px; }
+    button:hover { border-color: #00a8a8; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #00a8a8; outline-offset: 1px; }
+    .num { font-variant-numeric: tabular-nums; }
+
+    /* ---- the camera stage */
+    .stage { position: relative; border-radius: 18px; overflow: hidden; background: #050a0d; border: 1px solid #16303a;
+             box-shadow: 0 30px 80px -40px rgba(0,229,229,0.35); }
+    .stage .ratio { padding-top: 56.25%; }
+    .stage img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+    .stage .waiting { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column;
+                      align-items: center; justify-content: center; color: #6f97a5; text-align: center; padding: 20px; }
+    .stage .waiting .big { font-size: 2.4rem; margin-bottom: 8px; opacity: 0.6; }
+    .top { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; align-items: center; }
+    .pill { display: inline-flex; align-items: center; border-radius: 999px; padding: 6px 12px 6px 10px; font-size: 0.85rem; font-weight: 600;
+            background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.12); color: #fff; }
+    .pill .dot { width: 9px; height: 9px; border-radius: 50%; background: #6b7b82; margin-right: 8px; }
+    .pill.printing .dot { background: #00e5e5; box-shadow: 0 0 0 0 rgba(0,229,229,0.7); animation: pulse 2s infinite; }
+    .pill.paused .dot { background: #ffc94d; }
+    .pill.bad .dot { background: #ff6b6b; }
+    .pill.done .dot { background: #34d399; }
+    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(0,229,229,0.6); } 70% { box-shadow: 0 0 0 9px rgba(0,229,229,0); } 100% { box-shadow: 0 0 0 0 rgba(0,229,229,0); } }
+    .top .sp { flex: 1; }
+    .glass { min-height: 40px; width: 40px; padding: 0; margin-left: 8px; border-radius: 12px; background: rgba(0,0,0,0.5);
+             border: 1px solid rgba(255,255,255,0.14); color: #fff; font-size: 1.05rem; }
+    .glass[aria-pressed="true"] { background: rgba(255,214,120,0.25); border-color: rgba(255,214,120,0.6); }
+    .scrim { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 16px 14px; color: #fff;
+             background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.72) 100%); }
+    .scrim .jn { font-size: 1.15rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .scrim .js { font-size: 0.85rem; color: #bfe; margin-top: 2px; }
+    .line { position: absolute; left: 0; bottom: 0; height: 3px; background: linear-gradient(90deg, #00a8c8, #00ffd0);
+            box-shadow: 0 0 12px rgba(0,255,208,0.7); transition: width 1s ease; width: 0; }
+
+    /* ---- progress */
+    .progress { display: flex; align-items: center; }
+    .ring { position: relative; width: 150px; height: 150px; flex: none; }
+    .ring svg { width: 150px; height: 150px; display: block; transform: rotate(-90deg); }
+    .ring .c { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .ring .pc { font-size: 2.3rem; font-weight: 700; color: #fff; line-height: 1; }
+    .ring .pc small { font-size: 1rem; color: #8fb; margin-left: 1px; }
+    .ring .ly { font-size: 0.78rem; color: #6f97a5; margin-top: 6px; }
+    .facts { margin-left: 18px; min-width: 0; flex: 1; }
+    .fact { margin-bottom: 10px; }
+    .fact:last-child { margin-bottom: 0; }
+    .fact .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.07em; color: #6f97a5; }
+    .fact .v { font-size: 1.05rem; color: #fff; font-weight: 600; margin-top: 2px; }
+    .stage-line { margin-top: 12px; font-size: 0.9rem; color: #9fd; }
+    .problem { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #2a1414; border: 1px solid #5a2a2a; color: #ffc4c4; font-size: 0.9rem; }
+
+    /* ---- temperatures */
+    .temps { display: flex; flex-wrap: wrap; margin: -5px; }
+    .temp { flex: 1 1 40%; margin: 5px; padding: 12px; border-radius: 12px; background: #0a1318; border: 1px solid #13262e; min-width: 130px; }
+    .temp .k { font-size: 0.75rem; color: #6f97a5; }
+    .temp .v { font-size: 1.5rem; font-weight: 700; color: #fff; margin-top: 2px; }
+    .temp .v small { font-size: 0.8rem; color: #6f97a5; font-weight: 500; margin-left: 6px; }
+    .meter { height: 5px; border-radius: 3px; background: #13242b; overflow: hidden; margin-top: 8px; position: relative; }
+    .meter span { display: block; height: 100%; border-radius: 3px; transition: width 1s ease; }
+    .meter i { position: absolute; top: -2px; width: 2px; height: 9px; background: #fff; opacity: 0.7; }
+    .temp.heating .meter span { background-size: 200% 100% !important; animation: shimmer 1.6s linear infinite; }
+    @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+    /* ---- filament */
+    .ams-head { display: flex; align-items: center; margin-bottom: 12px; font-size: 0.85rem; color: #9fb8c2; }
+    .ams-head b { color: #fff; margin-right: auto; }
+    .ams-head span { margin-left: 12px; }
+    .spools { display: flex; justify-content: space-between; }
+    .spool { flex: 1; text-align: center; min-width: 0; margin: 0 2px; }
+    .spool svg { width: 64px; height: 64px; display: block; margin: 0 auto; }
+    .spool .m { font-size: 0.8rem; color: #fff; font-weight: 600; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .spool .r { font-size: 0.72rem; color: #6f97a5; }
+    .spool.active svg { filter: drop-shadow(0 0 8px rgba(0,229,229,0.8)); }
+    .spool.active .r { color: #00e5e5; }
+    .spool.empty .m { color: #4d6670; font-weight: 500; }
+
+    /* ---- controls */
+    .ctl { display: flex; }
+    .ctl button { flex: 1; margin-right: 8px; }
+    .ctl button:last-child { margin-right: 0; }
+    .ctl .stop { color: #ffb3b3; border-color: #5a2a2a; }
+    .seg { display: flex; margin-top: 10px; border: 1px solid #1d3a44; border-radius: 12px; overflow: hidden; }
+    .seg button { flex: 1; border: 0; border-radius: 0; min-height: 40px; font-size: 0.82rem; background: transparent; border-right: 1px solid #1d3a44; padding: 6px 4px; }
+    .seg button:last-child { border-right: 0; }
+    .seg button[aria-pressed="true"] { background: #062f3a; color: #fff; font-weight: 650; }
+    .msg { margin-top: 10px; min-height: 1.2em; font-size: 0.88rem; color: #ffb3b3; }
+    .msg:empty { margin: 0; min-height: 0; }
+    .msg.ok { color: #7ef0b0; }
+
+    /* ---- the print diary */
+    .diary { display: flex; flex-wrap: wrap; margin: -6px; }
+    .entry { width: calc(33.333% - 12px); margin: 6px; border-radius: 14px; overflow: hidden; background: #0a1318; border: 1px solid #13262e;
+             cursor: pointer; text-align: left; padding: 0; color: inherit; display: block; min-height: 0; }
+    .entry:hover { border-color: #00a8a8; }
+    .entry .pic { position: relative; padding-top: 56.25%; background: #050a0d center/cover no-repeat; }
+    .entry .pic .none { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 2rem; opacity: 0.25; }
+    .entry .pic .badge { position: absolute; top: 8px; left: 8px; font-size: 0.75rem; padding: 3px 8px; border-radius: 999px; background: rgba(0,0,0,0.6); color: #fff; }
+    .entry .pic .play { position: absolute; right: 8px; bottom: 8px; width: 30px; height: 30px; border-radius: 50%; background: rgba(0,0,0,0.6);
+                        color: #fff; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; }
+    .entry .t { padding: 10px 12px 2px; color: #fff; font-weight: 600; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .entry .d { padding: 0 12px 12px; color: #6f97a5; font-size: 0.78rem; }
+    .empty-diary { color: #6f97a5; font-size: 0.9rem; padding: 4px 2px; }
+    .viewer { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 50; background: rgba(0,0,0,0.88); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .viewer .box { max-width: 1100px; width: 100%; }
+    .viewer video, .viewer img { width: 100%; border-radius: 14px; display: block; background: #000; max-height: 78vh; }
+    .viewer .cap { display: flex; align-items: center; margin-top: 10px; color: #cfe; }
+    .viewer .cap span { flex: 1; }
+
+    /* ---- setup */
+    .setup label { display: block; font-size: 0.85rem; color: #9fb8c2; margin: 12px 0 4px; }
+    .setup input { width: 100%; background: #05090c; color: #fff; border: 1px solid #1d3a44; border-radius: 10px; padding: 10px 12px; }
+    .setup .go { width: 100%; margin-top: 14px; background: #00e5e5; border-color: #00e5e5; color: #001; font-weight: 700; }
+    .setup p { color: #9fb8c2; line-height: 1.45; font-size: 0.9rem; margin: 0 0 6px; }
+
+    @media (max-width: 900px) {  /* one column: camera, then progress and the rest, the diary last */
+      .cols { display: flex; flex-direction: column; align-items: stretch; }
+      .left { display: contents; }
+      .stage { order: 0; }
+      .right { order: 1; margin-left: 0; margin-top: 14px; flex: none; }
+      .diary-wrap { order: 2; }
+      .entry { width: calc(50% - 12px); }
+    }
+    @media (max-width: 480px) {
+      main { padding: 12px 12px 50px; }
+      .ring, .ring svg { width: 124px; height: 124px; }
+      .ring .pc { font-size: 1.9rem; }
+      .facts { margin-left: 14px; }
+      .entry { width: calc(100% - 12px); }
+      .scrim .jn { font-size: 1rem; }
+    }
+
+    /* ---- on a TV ("show the 3D printer on the TV"): camera big, the essentials beside it, nothing to press */
+    body.tv { background: #000; overflow: hidden; }
+    body.tv header, body.tv .no-tv { display: none !important; }
+    body.tv main { max-width: none; padding: 2.2vw; height: 100vh; }
+    body.tv .cols { height: 100%; align-items: center; }
+    body.tv .left { flex: 1 1 auto; }
+    body.tv .right { flex: 0 0 30vw; margin-left: 2vw; }
+    body.tv .stage { border-radius: 1.4vw; }
+    body.tv .card { padding: 1.1vw; border-radius: 1.2vw; margin-bottom: 0.9vw; }
+    body.tv .temp { padding: 0.8vw; }
+    body.tv .fact { margin-bottom: 0.5vw; }
+    body.tv .ams-head { margin-bottom: 0.6vw; }
+    body.tv .ring, body.tv .ring svg { width: 10vw; height: 10vw; }
+    body.tv .ring .pc { font-size: 2.9vw; }
+    body.tv .ring .ly { font-size: 0.85vw; }
+    body.tv .fact .k { font-size: 1vw; }
+    body.tv .fact .v { font-size: 1.6vw; }
+    body.tv .temp .v { font-size: 1.8vw; }
+    body.tv .temp .k, body.tv .spool .r { font-size: 1vw; }
+    body.tv .spool .m { font-size: 1.1vw; }
+    body.tv .spool svg { width: 4vw; height: 4vw; }
+    body.tv .scrim .jn { font-size: 2vw; }
+    body.tv .scrim .js, body.tv .pill { font-size: 1.2vw; }
+    body.tv .glass { display: none; }
+  </style>
+</head>
+<body{% if tv %} class="tv"{% endif %}>
+  <header>
+    <div class="bar">
+      <a href="/">← Home</a>
+      <h1 id="title">3D printer</h1>
+      <span class="net" id="net"></span>
+    </div>
+  </header>
+  <main>
+    <section id="setup" class="card setup" hidden>
+      {% if can_setup %}
+      <p><b>Connect your Bambu Lab printer.</b> On the printer's screen open <b>Settings → LAN Only</b>: it shows the
+        printer's <b>IP</b> and <b>Access Code</b>. Switch <b>LAN Only Liveview</b> on there for the camera. Leave
+        <b>LAN Only</b> itself off, so Bambu's app keeps working.</p>
+      <label for="s-host">Printer IP address</label>
+      <input id="s-host" inputmode="decimal" placeholder="192.168.1.50" autocomplete="off">
+      <label for="s-code">Access code</label>
+      <input id="s-code" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="8 letters and numbers">
+      <label for="s-name">Name (optional)</label>
+      <input id="s-name" placeholder="like Workshop printer" autocomplete="off">
+      <button class="go" id="s-go">Connect</button>
+      <div class="msg" id="s-msg"></div>
+      {% else %}
+      <p>No 3D printer is connected yet. An admin can connect a Bambu Lab printer here.</p>
+      {% endif %}
+    </section>
+
+    <div class="cols" id="main" hidden>
+      <div class="left">
+        <div class="stage" id="stage">
+          <div class="ratio"></div>
+          <img id="cam" alt="The printer's camera">
+          <div class="waiting" id="waiting"><div class="big">📷</div><div id="waiting-text">Opening the printer's camera…</div></div>
+          <div class="top">
+            <span class="pill" id="pill"><span class="dot"></span><span id="pill-text">…</span></span>
+            <span class="sp"></span>
+            <button class="glass" id="light" title="Chamber light" aria-pressed="false">💡</button>
+            <button class="glass" id="full" title="Full screen">⛶</button>
+          </div>
+          <div class="scrim" id="scrim" hidden><div class="jn" id="jn"></div><div class="js num" id="js"></div></div>
+          <div class="line" id="line"></div>
+        </div>
+        <div class="no-tv diary-wrap">
+          <h2>Print diary</h2>
+          <div class="diary" id="diary"></div>
+        </div>
+      </div>
+
+      <div class="right">
+        <div class="card">
+          <div class="progress">
+            <div class="ring">
+              <svg viewBox="0 0 120 120" aria-hidden="true">
+                <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00a8c8"/><stop offset="1" stop-color="#00ffd0"/></linearGradient></defs>
+                <circle cx="60" cy="60" r="52" fill="none" stroke="#0f2730" stroke-width="9"/>
+                <circle id="arc" cx="60" cy="60" r="52" fill="none" stroke="url(#g)" stroke-width="9" stroke-linecap="round"
+                        stroke-dasharray="326.73" stroke-dashoffset="326.73" style="transition: stroke-dashoffset 1s ease"/>
+              </svg>
+              <div class="c"><div class="pc num" id="pc">–</div><div class="ly num" id="ly"></div></div>
+            </div>
+            <div class="facts" id="facts"></div>
+          </div>
+          <div class="stage-line" id="stage-line" hidden></div>
+          <div class="problem" id="problem" hidden></div>
+        </div>
+
+        <div class="card no-tv" id="controls" hidden>
+          <div class="ctl">
+            <button id="pause">⏸ Pause</button>
+            <button id="stop" class="stop">⏹ Stop</button>
+          </div>
+          <div class="seg" id="speeds"></div>
+          <div class="msg" id="msg"></div>
+        </div>
+
+        <div class="card">
+          <div class="temps" id="temps"></div>
+        </div>
+
+        <div class="card" id="filament-card" hidden>
+          <div id="filament"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div class="viewer" id="viewer" hidden>
+    <div class="box">
+      <div id="viewer-media"></div>
+      <div class="cap"><span id="viewer-cap"></span><button id="viewer-close">Close</button></div>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    var TV = {{ 'true' if tv else 'false' }};
+    var CAN_SETUP = {{ 'true' if can_setup else 'false' }};
+    var last = null, camTimer = null, camBusy = false, lastCamOk = 0;
+
+    function $(id) { return document.getElementById(id); }
+    function esc(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
+    function getJson(url) {
+      return fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+        if (r.status === 401) { location.href = "/login"; throw new Error("login"); }
+        if (!r.ok) throw new Error("not available");
+        return r.json();
+      });
+    }
+    function post(url, body) {
+      return fetch(url, { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Sentinel-Request": "1" }, body: JSON.stringify(body) })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); });
+    }
+    function clock(ts) {
+      return new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?([AP]M)/i, function (m, ap) { return " " + ap.toLowerCase(); });
+    }
+    function dur(min) {
+      min = Math.max(0, Math.round(min));
+      if (min < 60) return min + " min";
+      var h = Math.floor(min / 60), m = min % 60;
+      return h + " h" + (m ? " " + m + " min" : "");
+    }
+    function day(ts) {
+      var d = new Date(ts * 1000), now = new Date();
+      var same = d.toDateString() === now.toDateString();
+      var y = new Date(now.getTime() - 86400000).toDateString() === d.toDateString();
+      return same ? "Today" : y ? "Yesterday" : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    }
+    function heat(t) {  // teal while safe to touch, amber when warm, red-orange when hot
+      return t < 45 ? "linear-gradient(90deg,#00a8c8,#00d0d0,#00a8c8)" : t < 150 ? "linear-gradient(90deg,#d0a000,#ffc94d,#d0a000)"
+        : "linear-gradient(90deg,#e0503a,#ff8a50,#e0503a)";
+    }
+
+    // ---- the camera: pictures a few times a second (once a second on a TV), swapped in when each one has loaded
+    function nextFrame() {
+      if (camBusy || document.hidden) return;
+      camBusy = true;
+      var img = new Image();
+      var done = function (ok) {
+        camBusy = false;
+        if (ok) {
+          $("cam").src = img.src; lastCamOk = Date.now(); $("waiting").hidden = true;
+        } else if (Date.now() - lastCamOk > 15000) {
+          $("waiting").hidden = false;
+          $("waiting-text").textContent = (last && last.camera && last.camera.error) || "Opening the printer's camera…";
+        }
+        clearTimeout(camTimer);
+        camTimer = setTimeout(nextFrame, ok ? (TV ? 1000 : 300) : 1200);
+      };
+      img.onload = function () { done(img.naturalWidth > 0); };
+      img.onerror = function () { done(false); };
+      img.src = "/api/3d/camera.jpg?t=" + Date.now();
+    }
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) nextFrame(); });
+
+    // ---- the status
+    function render(d) {
+      last = d;
+      $("setup").hidden = d.configured;
+      $("main").hidden = !d.configured;
+      if (!d.configured) return;
+      $("title").textContent = d.name;
+      document.title = d.name + " - Sentinel";
+      $("net").textContent = d.online ? (d.wifi ? "Wi-Fi " + d.wifi : "") : "Offline";
+      var job = d.job || {}, s = d.state;
+      var pill = $("pill");
+      pill.className = "pill " + (s === "RUNNING" || s === "PREPARE" ? "printing" : s === "PAUSE" ? "paused" : s === "FAILED" ? "bad" : s === "FINISH" ? "done" : "");
+      $("pill-text").textContent = d.online ? (d.has_state ? d.words : "Connecting…") : "Offline";
+
+      var pct = d.printing ? job.percent || 0 : (s === "FINISH" ? 100 : 0);
+      $("arc").setAttribute("stroke-dashoffset", String(326.73 * (1 - pct / 100)));
+      $("arc").style.opacity = d.printing ? 1 : 0.35;
+      $("pc").innerHTML = d.printing || s === "FINISH" ? pct + "<small>%</small>" : (d.online ? "Ready" : "–");
+      $("pc").style.fontSize = d.printing || s === "FINISH" ? "" : (TV ? "2.2vw" : "1.4rem");
+      $("ly").textContent = d.printing && job.layers ? "layer " + job.layer + " / " + job.layers : "";
+      $("line").style.width = (d.printing ? pct : 0) + "%";
+
+      var facts = [];
+      if (d.printing) {
+        if (s !== "PAUSE" && job.left_min) facts.push(["Time left", dur(job.left_min)]);
+        if (s !== "PAUSE" && job.eta) facts.push(["Done around", clock(job.eta)]);
+        if (job.started) facts.push(["Started", clock(job.started)]);
+        if (s === "PAUSE") facts.push(["Status", "Paused"]);
+      } else {
+        var lastPrint = d.history[0];
+        facts.push(["Status", d.online ? (s === "FINISH" ? "Finished" : s === "FAILED" ? "Stopped" : "Idle, ready to print") : "Not connected"]);
+        if (lastPrint) facts.push(["Last print", lastPrint.name + " · " + day(lastPrint.ended)]);
+      }
+      $("facts").innerHTML = facts.map(function (f) {
+        return '<div class="fact"><div class="k">' + esc(f[0]) + '</div><div class="v num">' + esc(f[1]) + '</div></div>';
+      }).join("");
+      $("stage-line").hidden = !d.stage;
+      $("stage-line").textContent = d.stage ? "● " + d.stage : "";
+      $("problem").hidden = !(d.problem || d.error);
+      $("problem").textContent = d.problem || d.error || "";
+
+      $("scrim").hidden = !(d.printing && job.name);
+      $("jn").textContent = job.name || "";
+      $("js").textContent = d.printing ? (job.percent + "%" + (job.layers ? " · layer " + job.layer + " of " + job.layers : "") +
+        (s !== "PAUSE" && job.left_min ? " · " + dur(job.left_min) + " left" : "")) : "";
+
+      var light = $("light");
+      light.hidden = d.light == null || !d.online;
+      light.setAttribute("aria-pressed", d.light ? "true" : "false");
+
+      $("controls").hidden = !(d.printing && d.online);
+      $("pause").textContent = s === "PAUSE" ? "▶ Resume" : "⏸ Pause";
+      $("speeds").innerHTML = Object.keys(d.speeds).map(function (k) {
+        return '<button data-speed="' + k + '" aria-pressed="' + (String(d.speed) === k ? "true" : "false") + '">' + esc(d.speeds[k]) + '</button>';
+      }).join("");
+
+      $("temps").innerHTML = d.temps.map(function (t) {
+        var heating = t.target > 0 && t.now < t.target - 3;
+        var w = Math.max(2, Math.min(100, t.now / t.max * 100));
+        var tick = t.target > 0 ? '<i style="left:' + Math.min(100, t.target / t.max * 100) + '%"></i>' : "";
+        return '<div class="temp' + (heating ? " heating" : "") + '"><div class="k">' + esc(t.name) + '</div>' +
+          '<div class="v num">' + Math.round(t.now) + '°' + (t.target > 0 ? '<small>→ ' + Math.round(t.target) + '°</small>' : "") + '</div>' +
+          '<div class="meter"><span style="width:' + w + '%;background:' + heat(t.now) + '"></span>' + tick + '</div></div>';
+      }).join("");
+
+      var f = d.filament, html = "";
+      f.units.forEach(function (u) {
+        html += '<div class="ams-head"><b>' + esc(u.name) + '</b>' + (u.humidity != null ? '<span>💧 ' + u.humidity + '%</span>' : "") +
+          (u.temp != null ? '<span class="num">🌡 ' + u.temp.toFixed(0) + '°C</span>' : "") + '</div><div class="spools">';
+        u.slots.forEach(function (sl) {
+          html += spool(sl);
+        });
+        html += "</div>";
+      });
+      f.external.forEach(function (e) {
+        html += '<div class="ams-head" style="margin-top:14px"><b>Spool holder</b><span>' + esc(e.brand || e.type) + '</span></div>';
+      });
+      $("filament").innerHTML = html;
+      $("filament-card").hidden = !html;
+
+      if (!TV) diary(d.history);
+    }
+
+    function spool(sl) {
+      var r = 26, C = 2 * Math.PI * r, rem = sl.remain >= 0 ? sl.remain : 100;
+      var col = sl.color || "#334";
+      var svg = '<svg viewBox="0 0 64 64" aria-hidden="true">' +
+        (sl.empty ? '<circle cx="32" cy="32" r="26" fill="none" stroke="#24414c" stroke-width="3" stroke-dasharray="4 5"/>'
+          : '<circle cx="32" cy="32" r="26" fill="none" stroke="#1f3d48" stroke-width="5"/>' +
+            '<circle cx="32" cy="32" r="26" fill="none" stroke="' + esc(col) + '" stroke-width="5" stroke-linecap="round" stroke-dasharray="' +
+              (C * rem / 100).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 32 32)"/>' +
+            '<circle cx="32" cy="32" r="18" fill="' + esc(col) + '" stroke="rgba(255,255,255,0.18)" stroke-width="1"/>' +
+            '<circle cx="32" cy="32" r="5" fill="#0a1318"/>') + '</svg>';
+      return '<div class="spool' + (sl.active ? " active" : "") + (sl.empty ? " empty" : "") + '">' + svg +
+        '<div class="m">' + (sl.empty ? "Empty" : esc(sl.brand || sl.type)) + '</div>' +
+        '<div class="r">' + (sl.empty ? "slot " + sl.slot : sl.active ? "in use" : (sl.remain >= 0 ? sl.remain + "%" : "slot " + sl.slot)) + '</div></div>';
+    }
+
+    var diaryKey = "";
+    function diary(list) {
+      var key = list.map(function (p) { return p.id; }).join(",");
+      if (key === diaryKey) return;
+      diaryKey = key;
+      if (!list.length) {
+        $("diary").innerHTML = '<div class="empty-diary">Every print shows up here with a picture of the finished part and a timelapse of it being made.</div>';
+        return;
+      }
+      var icons = { finished: "✅ Finished", failed: "⚠️ Failed", cancelled: "⏹ Stopped" };
+      $("diary").innerHTML = list.map(function (p, i) {
+        var pic = p.cover ? ' style="background-image:url(\'/api/3d/prints/' + encodeURIComponent(p.id) + '/cover.jpg\')"' : "";
+        return '<button class="entry" data-i="' + i + '"><div class="pic"' + pic + '>' + (p.cover ? "" : '<span class="none">🧊</span>') + '<span class="badge">' + (icons[p.result] || esc(p.result)) +
+          '</span>' + (p.video ? '<span class="play">▶</span>' : "") + '</div><div class="t">' + esc(p.name) + '</div>' +
+          '<div class="d">' + esc(day(p.ended)) + " · " + esc(dur(p.minutes)) + (p.result !== "finished" ? " · " + p.percent + "%" : "") + '</div></button>';
+      }).join("");
+    }
+
+    function openEntry(p) {
+      var base = "/api/3d/prints/" + encodeURIComponent(p.id) + "/";
+      $("viewer-media").innerHTML = p.video ? '<video controls autoplay playsinline loop src="' + base + 'timelapse.mp4"' + (p.cover ? ' poster="' + base + 'cover.jpg"' : "") + '></video>'
+        : p.cover ? '<img src="' + base + 'cover.jpg" alt="">' : '<p>No picture of this one.</p>';
+      $("viewer-cap").textContent = p.name + " · " + day(p.ended) + " " + clock(p.ended) + " · " + dur(p.minutes);
+      $("viewer").hidden = false;
+    }
+    function closeViewer() { $("viewer").hidden = true; $("viewer-media").innerHTML = ""; }
+
+    function say(text, ok) { var m = $("msg"); m.textContent = text || ""; m.className = "msg" + (ok ? " ok" : ""); }
+    function act(action, value) {
+      say("…", true);
+      return post("/api/3d/action", { action: action, value: value }).then(function (r) {
+        say(r.ok ? r.d.message : r.d.error, r.ok);
+        setTimeout(load, 800);
+      }).catch(function () { say("Couldn't reach Sentinel."); });
+    }
+
+    $("light").onclick = function () { act(last && last.light ? "light_off" : "light_on"); };
+    $("full").onclick = function () {
+      var el = $("stage");
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (el.requestFullscreen) el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    };
+    $("pause").onclick = function () { act(last && last.state === "PAUSE" ? "resume" : "pause"); };
+    $("stop").onclick = function () {
+      if (confirm("Stop this print? It can't be carried on afterwards.")) act("stop");
+    };
+    $("speeds").onclick = function (e) {
+      var b = e.target.closest ? e.target.closest("button") : null;
+      if (b && b.getAttribute("data-speed")) act("speed", Number(b.getAttribute("data-speed")));
+    };
+    $("diary").onclick = function (e) {
+      var b = e.target.closest ? e.target.closest(".entry") : null;
+      if (b && last) openEntry(last.history[Number(b.getAttribute("data-i"))]);
+    };
+    $("viewer-close").onclick = closeViewer;
+    $("viewer").onclick = function (e) { if (e.target === $("viewer")) closeViewer(); };
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeViewer(); });
+
+    if (CAN_SETUP) {
+      $("s-go").onclick = function () {
+        var m = $("s-msg");
+        m.textContent = "Connecting…"; m.className = "msg ok";
+        post("/api/3d/setup", { host: $("s-host").value, code: $("s-code").value, name: $("s-name").value }).then(function (r) {
+          m.textContent = r.ok ? r.d.message : r.d.error; m.className = "msg" + (r.ok ? " ok" : "");
+          if (r.ok) { $("s-code").value = ""; setTimeout(load, 1500); }
+        }).catch(function () { m.textContent = "Couldn't reach Sentinel."; m.className = "msg"; });
+      };
+    }
+
+    function load() {
+      getJson("/api/3d").then(function (d) {
+        render(d);
+        if (d.configured && !camTimer) nextFrame();
+      }).catch(function () {});
+    }
+    load();
+    setInterval(load, TV ? 3000 : 2000);
+  })();
+  </script>
+</body>
+</html>
