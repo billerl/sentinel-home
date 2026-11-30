@@ -50,6 +50,8 @@ sentinel-home/                         # repository root
     │   │                              #   per-layer timelapse, alerts (started / first layer / paused / done / failed)
     │   ├── slicer.py                  # A model (STL/3MF/OBJ/STEP) -> Bambu Studio CLI with flattened Bambu profiles ->
     │   │                              #   a print file with Sentinel's own plate picture -> FTPS onto the printer
+    │   ├── print_chat.py              # 3D printing by Telegram file (+ caption settings) and "print X again" (voice/
+    │   │                              #   Telegram): slice -> send -> plate photo with a Start button
     │   ├── home_layout.py             # Each login's home page tile order (press-and-hold to move; home_layouts.json)
     │   ├── backup.py                  # Backup: nightly copy to a USB drive (databases, settings, photos, recent
     │   │                              #   video) and optionally the snapshot to another computer over SSH

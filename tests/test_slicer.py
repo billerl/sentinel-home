@@ -11,8 +11,9 @@ from unittest import mock
 import numpy as np
 
 from sentinel.engine import slicer
-from sentinel.engine.slicer import (Profiles, Slicer, add_plate_picture, colour_name, describe, plate_for,
-                                    read_3mf_mesh, render_preview, safe_name)
+from sentinel.engine.print_chat import PrintChat
+from sentinel.engine.slicer import (Profiles, Slicer, add_plate_picture, colour_name, describe, parse_request,
+                                    plate_for, read_3mf_mesh, render_preview, safe_name)
 
 CUBE_MODEL = """<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
@@ -82,6 +83,16 @@ def profile_tree():
 
 class FakePrinter:
     config = {"host": "192.168.1.50", "code": "abcd1234", "serial": "X9TEST", "name": ""}
+    name = "X9"
+
+    def __init__(self):
+        self.started = []
+        self.camera = mock.Mock()
+        self.camera.snapshot.return_value = b"\xff\xd8plate"
+
+    def start_print(self, remote, slot, md5, name):
+        self.started.append((remote, slot, md5, name))
+        return True, f"Started {name}."
 
     def configured(self):
         return True
@@ -200,7 +211,7 @@ class TestJobs(unittest.TestCase):
         self.assertEqual(self.calls[0][:2], ["nice", "-n"])
         ok, message = self.s.send(job_id)
         self.assertTrue(ok)
-        self.assertIn("printer's screen", message)
+        self.assertIn("on the printer as My_bracket_v2.gcode.3mf", message)
         self.assertEqual(self.sent, [("192.168.1.50", "My_bracket_v2.gcode.3mf")])
         self.assertIsNotNone(self.s.job(job_id)["sent"])
 
@@ -239,6 +250,133 @@ class TestJobs(unittest.TestCase):
         s = Slicer(self.dir, FakePrinter(), find=lambda: ([], None))
         self.assertFalse(s.available()[0])
         self.assertFalse(s.new_job(b"solid", "a.stl")[0])
+
+
+SLOTS = [{"id": "0-0", "label": "PETG Basic", "color": "#FFFFFF", "type": "PETG"},
+         {"id": "0-1", "label": "PLA Basic", "color": "#000000", "type": "PLA"}]
+
+
+class TestPlainWords(unittest.TestCase):
+    def test_settings_said_with_the_file(self):
+        r = parse_request("Fuzzy skin, 15% infill, black, 2 copies, add a brim", SLOTS)
+        self.assertEqual(r["settings"], {"fuzzy_skin": "external", "sparse_infill_density": "15%",
+                                         "brim_type": "outer_only"})
+        self.assertEqual((r["copies"], r["slot"]), (2, "0-1"))
+        self.assertIn("fuzzy skin", r["said"])
+
+    def test_size_spool_supports(self):
+        r = parse_request("in white PETG with supports, 50% bigger", SLOTS)
+        self.assertEqual((r["scale"], r["slot"], r["supports"]), (1.5, "0-0", True))
+        self.assertEqual(parse_request("half the size")["scale"], 0.5)
+        self.assertEqual(parse_request("three copies, no supports")["copies"], 3)
+        self.assertFalse(parse_request("three copies, no supports")["supports"])
+
+    def test_stronger_and_quality(self):
+        r = parse_request("make it stronger, fine quality")
+        self.assertEqual(r["settings"], {"wall_loops": "4", "sparse_infill_density": "35%"})
+        self.assertEqual(r["quality"], "fine")
+        self.assertEqual(parse_request("quick draft please")["quality"], "draft")
+        self.assertEqual(parse_request("ironing for a smooth top")["settings"], {"ironing_type": "top"})
+        self.assertIsNone(parse_request("ironing for a smooth top")["quality"])
+
+    def test_a_colour_that_isnt_loaded(self):
+        r = parse_request("in red", SLOTS)
+        self.assertIsNone(r["slot"])
+        self.assertEqual(r["missing"], "red")
+
+    def test_nothing_said(self):
+        r = parse_request("", SLOTS)
+        self.assertEqual((r["settings"], r["said"], r["scale"], r["copies"]), ({}, [], 1.0, 1))
+
+
+class TestLibraryAndStart(TestJobs):
+    def test_models_are_kept_and_found_by_name(self):
+        self.s.new_job(b"solid a", "Shelf_bracket_v2.stl")
+        self.s.new_job(b"solid b", "Cable clip.stl")
+        self.assertEqual(self.s.find_model("the shelf bracket")["name"], "Shelf_bracket_v2")
+        self.assertEqual(self.s.find_model("cable clips")["name"], "Cable clip")
+        self.assertIsNone(self.s.find_model("grocery list"))
+        self.assertEqual([m["name"] for m in self.s.options()["models"]], ["Cable clip", "Shelf_bracket_v2"])
+
+    def test_words_change_the_slice_and_are_remembered(self):
+        ok, job_id = self.s.new_job(b"solid a", "Hook.stl")
+        self.s.slice(job_id, "standard", False, "0-0", "fuzzy skin, black, 3 copies, 50% bigger", wait=True)
+        args = self.calls[-1]
+        self.assertEqual(args.count(args[-1]), 3)  # (the model three times: three copies)
+        self.assertEqual(args[args.index("--scale") + 1], "1.5")
+        folder = os.path.join(self.dir, "printer3d", "jobs", job_id)
+        with open(os.path.join(folder, "process.json")) as f:
+            self.assertEqual(json.load(f)["fuzzy_skin"], "external")
+        r = self.s.job(job_id)["result"]
+        self.assertEqual((r["spool"], r["copies"]), ("0-1", 3))
+        self.assertIn("for 3 copies", describe(r))
+        self.assertEqual(self.s.find_model("hook")["last"]["words"], "fuzzy skin, black, 3 copies, 50% bigger")
+
+    def test_start_only_after_sending_and_only_once(self):
+        ok, job_id = self.s.new_job(b"solid a", "Hook.stl")
+        self.s.slice(job_id, wait=True)
+        self.assertFalse(self.s.start(job_id)[0])
+        self.s.send(job_id)
+        ok, message = self.s.start(job_id)
+        self.assertTrue(ok, message)
+        self.assertEqual(self.s.printer.started[0][0], "Hook.gcode.3mf")
+        self.assertFalse(self.s.start(job_id)[0])
+
+
+class FakeTelegram:
+    def __init__(self):
+        self.out = []
+        self.chat_names = {}
+
+    def __getattr__(self, name):
+        return lambda *a, **k: self.out.append((name, a))
+
+
+class TestPrintChat(TestJobs):
+    def setUp(self):
+        super().setUp()
+        self.tg = FakeTelegram()
+        self.said = []
+        self.chat = PrintChat(self.s.printer, self.s, self.tg, self.said.append)
+        self.s.new_job(b"solid a", "Shelf_bracket_v2.stl")
+
+    def run_threads_inline(self):
+        return mock.patch("sentinel.engine.print_chat.threading.Thread",
+                          lambda target, args=(), **k: mock.Mock(start=lambda: target(*args)))
+
+    def test_print_again_by_name_with_settings(self):
+        understood = self.chat.understood("Print the shelf bracket again in black with fuzzy skin")
+        self.assertEqual(understood[0]["name"], "Shelf_bracket_v2")
+        self.assertEqual(understood[1], "in black with fuzzy skin")
+        self.assertIsNone(self.chat.understood("print my boarding pass"))
+        self.assertIsNone(self.chat.understood("what's the shelf bracket"))
+        with self.run_threads_inline():
+            reply = self.chat.print_by_name(understood, ["42"], spoken=True)
+        self.assertIn("tap Start there", reply)
+        kinds = [k for k, _ in self.tg.out]
+        self.assertIn("send_photo", kinds)  # the part
+        start = [a for k, a in self.tg.out if k == "send_photo_with_buttons"]
+        self.assertEqual(start[-1][1], b"\xff\xd8plate")  # the plate as it is now, with Start under it
+        self.assertTrue(start[-1][3][0][0][1].startswith("p3d:start:"))
+        self.assertEqual(self.s.printer.started, [])  # nothing starts until that tap
+        self.assertIn("Tap Start on Telegram", self.said[-1])
+
+    def test_start_button(self):
+        ok, job_id = self.s.job_from_model(self.s.models()[0]["id"])
+        self.s.slice(job_id, wait=True)
+        self.s.send(job_id)
+        self.assertTrue(self.chat.button("42", 7, f"p3d:start:{job_id}", "cb"))
+        self.assertEqual(len(self.s.printer.started), 1)
+        self.assertFalse(self.chat.button("42", 7, "cmd:1", "cb"))
+
+    def test_file_with_a_caption(self):
+        self.tg.download_file = lambda file_id: b"solid x"
+        with self.run_threads_inline():
+            self.assertTrue(self.chat.on_file("42", "Hook.stl", "F1", 1000, "fuzzy skin, 2 copies"))
+        offer = [a for k, a in self.tg.out if k == "send_photo_with_buttons"][-1]
+        self.assertIn("Settings: fuzzy skin, 2 copies", offer[2])
+        self.assertTrue(offer[3][0][0][1].startswith("p3d:send:"))
+        self.assertFalse(self.chat.on_file("42", "letter.pdf", "F2", 1000))
 
 
 class TestUpload(unittest.TestCase):

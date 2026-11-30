@@ -242,6 +242,11 @@ class Engine:
 
         self.camera_lights = CameraLights()  # white light for cars at night (cameras in camera_admin.json)
         self.telegram = TelegramNotifier(self.settings, listen=False)  # (listens once start() has wired it)
+        from sentinel.engine.print_chat import PrintChat
+
+        self.print_chat = PrintChat(  # 3D prints from Telegram files and "print the bracket again" (print_chat.py)
+            self.printer3d, self.slicer, self.telegram,
+            speak=lambda text: self.audio.speak(text) if self.audio is not None else None)
         self.weather = WeatherService(self.settings, os.path.join(VIDEO_DIR, "weather_cache.json"))
         from sentinel.engine.cars import Cars
 
@@ -545,7 +550,7 @@ class Engine:
 
         self.telegram.question_filter = self.commands.claims
         self.telegram.location_handler = self.family.on_telegram_pin
-        self.telegram.document_handler = self._telegram_file  # (a 3D model to print)
+        self.telegram.document_handler = self.print_chat.on_file  # (a 3D model to print)
         self.telegram.text_interceptor = self.family.name_pinned_place
         self.telegram.switch_filter = self.switches.understands
         self.telegram.assistant_available = self.assistant.enabled
@@ -890,6 +895,13 @@ class Engine:
             "3d printer", lambda t: True if printer_question(t) else None, lambda _m, _t: self.printer3d.answer(),
             speak=lambda said: said.replace("X2D", "X 2 D"), voice_stage="late", telegram=self._printer3d_reply,
             log_kind=lambda _m: "printer3d", claim_if=self.printer3d.configured))
+        commands.add(Command(  # "print the shelf bracket again in black": a model sent before, by name
+            "3d print by name", self.print_chat.understood,
+            lambda m, _t: self.print_chat.print_by_name(m, self.telegram.unpaused_chats(), spoken=True),
+            speak=lambda said: said, voice_stage="late", prefix="🧊 ",
+            telegram=lambda chat_id, m, _t: self.telegram.reply_to_chat(
+                chat_id, "🧊 " + self.print_chat.print_by_name(m, [chat_id], spoken=False)),
+            log_kind=lambda _m: "printer3d_print"))
         commands.add(Command(
             "movement inside", self._indoor_question, lambda _m, t: self.wifi_motion.answer(t),
             speak=to_speech, voice_stage="late", log_kind=lambda _m: "indoor"))
@@ -906,79 +918,6 @@ class Engine:
                 self.telegram.reply_to_chat(chat_id, text)
             if video:
                 self.telegram.send_video(chat_id, video, "🎞️ Timelapse")
-
-    def _telegram_file(self, chat_id: str, name: str, file_id: str, size: int) -> bool:
-        """A 3D model sent to the bot: slice it for the 3D printer and offer to send it there (other files: False)."""
-        from sentinel.engine.slicer import MODEL_TYPES
-
-        if os.path.splitext(name)[1].lower() not in MODEL_TYPES:
-            return False
-        if not self.printer3d.configured():
-            self.telegram.reply_to_chat(chat_id, "🧊 No 3D printer is connected yet (Home > 3D printer).")
-            return True
-        ok, why = self.slicer.available()
-        if not ok:
-            self.telegram.reply_to_chat(chat_id, "🧊 " + why)
-            return True
-        if size > 20 * 1024 * 1024:
-            self.telegram.reply_to_chat(chat_id, "🧊 Telegram only lets me fetch files up to 20 MB. Open the 3D "
-                                                 "printer page and choose it there instead.")
-            return True
-        self.telegram.reply_to_chat(chat_id, f"🧊 Slicing {name} for the {self.printer3d.name}…")
-        threading.Thread(target=self._slice_for_chat, args=(chat_id, None, name, file_id, ""), name="slice-telegram",
-                         daemon=True).start()
-        return True
-
-    def _slice_for_chat(self, chat_id: str, job_id: Optional[str], name: str, file_id: str, slot: str) -> None:
-        from sentinel.engine.slicer import colour_name, describe
-
-        if job_id is None:
-            data = self.telegram.download_file(file_id)
-            if not data:
-                self.telegram.reply_to_chat(chat_id, "🧊 I couldn't fetch that file from Telegram. Try again?")
-                return
-            ok, job_id = self.slicer.new_job(data, name, self.telegram.chat_names.get(chat_id, ""))
-            if not ok:
-                self.telegram.reply_to_chat(chat_id, "🧊 " + job_id)
-                return
-        self.slicer.slice(job_id, "standard", False, slot, wait=True)
-        job = self.slicer.job(job_id) or {}
-        result = job.get("result")
-        if not result:
-            self.telegram.reply_to_chat(chat_id, "🧊 " + (job.get("message") or "Slicing didn't work."))
-            return
-        caption = (f"🧊 {job['name']}: {describe(result)} On the {result['plate']}."
-                   + (f" ⚠️ {result['warning']}" if result.get("warning") else "") + "\nSend it to the printer?")
-        others = [s for s in self.slicer.options()["slots"] if s["id"] != result.get("spool")][:3]
-        buttons = [[("📤 Send to the printer", f"p3d:send:{job_id}")]]
-        if others:
-            buttons.append([(f"Use {s['label']}" + (f" ({colour_name(s['color'])})" if s["color"] else ""),
-                             f"p3d:slot:{job_id}:{s['id']}") for s in others])
-        buttons.append([("✖️ Not now", f"p3d:no:{job_id}")])
-        jpeg = self.slicer.preview_jpeg(job_id)
-        if jpeg:
-            self.telegram.send_photo_with_buttons(chat_id, jpeg, caption, buttons)
-        else:
-            self.telegram.send_text_with_buttons(chat_id, caption, buttons)
-
-    def _printer3d_button(self, chat_id: str, message_id: int, data: str, callback_id: str) -> bool:
-        m = re.fullmatch(r"p3d:(send|no|slot):([0-9a-f-]{15,30})(?::(\d+-\d+))?", data or "")
-        if not m:
-            return False
-        action, job_id, slot = m.groups()
-        self.telegram.edit_buttons(chat_id, message_id, [])
-        if action == "no":
-            self.telegram.answer_button(callback_id, "OK")
-            return True
-        if action == "slot":
-            self.telegram.answer_button(callback_id, "Slicing again")
-            threading.Thread(target=self._slice_for_chat, args=(chat_id, job_id, "", "", slot or ""),
-                             name="slice-telegram", daemon=True).start()
-            return True
-        self.telegram.answer_button(callback_id, "Sending")
-        ok, message = self.slicer.send(job_id)
-        self.telegram.reply_to_chat(chat_id, ("✅ " if ok else "⚠️ ") + message)
-        return True
 
     def _printer3d_reply(self, chat_id: str, _understood: Any, _text: str) -> None:
         answer = "🧊 " + self.printer3d.answer()
@@ -1095,7 +1034,7 @@ class Engine:
             self.telegram.answer_button(callback_id, "Got it")
             self.telegram.reply_to_chat(chat_id, self.news.packages_taken_in())
             return
-        if self._printer3d_button(chat_id, message_id, data, callback_id):
+        if self.print_chat.button(chat_id, message_id, data, callback_id):
             return
         if self.family.handle_button(chat_id, message_id, data, callback_id):
             return

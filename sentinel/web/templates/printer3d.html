@@ -168,6 +168,19 @@
     .mk-sup { display: flex; align-items: center; margin-top: 12px; font-size: 0.9rem; color: #cfe; cursor: pointer; }
     .mk-sup input { width: 20px; height: 20px; margin: 0 10px 0 0; accent-color: #00d0d0; }
     .go { width: 100%; margin-top: 14px; min-height: 50px; background: #00e5e5; border-color: #00e5e5; color: #001; font-weight: 700; }
+    .words { width: 100%; background: #05090c; color: #fff; border: 1px solid #1d3a44; border-radius: 10px; padding: 10px 12px; }
+    .understood { margin-top: 6px; font-size: 0.82rem; color: #7ef0b0; min-height: 1em; }
+    .understood:empty { display: none; }
+    .models { margin: 12px 0 0; }
+    .models .chip { padding-left: 12px; }
+    .start { width: 100%; margin-top: 8px; min-height: 50px; font-weight: 700; background: #0b3d2a; border-color: #34d399; color: #bff5dc; }
+    .plate-check { text-align: center; }
+    .plate-check img { width: 100%; border-radius: 14px; display: block; background: #000; max-height: 62vh; object-fit: contain; }
+    .plate-check h3 { color: #fff; margin: 14px 0 4px; font-size: 1.1rem; }
+    .plate-check p { color: #9fb8c2; margin: 0 0 14px; font-size: 0.9rem; }
+    .plate-check .row2 { display: flex; }
+    .plate-check .row2 button { flex: 1; margin: 0 4px; min-height: 50px; }
+    .plate-check .yes { background: #00e5e5; border-color: #00e5e5; color: #001; font-weight: 700; }
     .linkish { background: none; border: 0; color: #6f97a5; min-height: 36px; width: 100%; margin-top: 4px; font-size: 0.85rem; }
 
     /* ---- setup */
@@ -271,6 +284,7 @@
             <input type="file" id="mk-file" accept=".stl,.3mf,.obj,.step,.stp">
             <span class="big">⬆️</span><span>Choose a 3D model</span><small>.stl · .3mf · .obj · .step</small>
           </label>
+          <div class="models" id="mk-models" hidden><div class="mk-label">Or print one again</div><div class="chips" id="mk-models-list"></div></div>
           <div id="mk-job" class="mk-grid" hidden>
             <div class="mk-prev"><img id="mk-img" alt=""><div class="spin" id="mk-spin">Slicing…</div></div>
             <div class="mk-side">
@@ -281,7 +295,12 @@
             <div class="mk-label">Filament</div>
             <div class="chips" id="mk-slots"></div>
             <label class="mk-sup"><input type="checkbox" id="mk-sup"> Supports, for parts that hang out in the air</label>
+            <div class="mk-label">Anything else?</div>
+            <input class="words" id="mk-words" maxlength="300" autocomplete="off"
+                   placeholder="fuzzy skin, 20% infill, a brim, 2 copies, 50% bigger…">
+            <div class="understood" id="mk-understood"></div>
             <button class="go" id="mk-send" disabled>📤 Send to the printer</button>
+            <button class="start" id="mk-start" hidden>▶️ Start printing</button>
             <button class="linkish" id="mk-new">Choose a different model</button>
             <div class="msg" id="mk-msg"></div>
             </div>
@@ -330,6 +349,15 @@
       </div>
     </div>
   </main>
+
+  <div class="viewer" id="plate" hidden>
+    <div class="box plate-check" style="max-width:760px">
+      <img id="plate-img" alt="The plate right now">
+      <h3>Is the plate clear?</h3>
+      <p>This is the printer's camera right now. Anything left on the plate will be printed over.</p>
+      <div class="row2"><button id="plate-no">Not yet</button><button class="yes" id="plate-yes">Yes, start printing</button></div>
+    </div>
+  </div>
 
   <div class="viewer" id="viewer" hidden>
     <div class="box">
@@ -573,7 +601,7 @@
     }
 
     // ---- print something
-    var mk = { job: null, opts: null, quality: "standard", slot: "", supports: false, timer: null };
+    var mk = { job: null, opts: null, quality: "standard", slot: "", supports: false, words: "", timer: null };
     function mkSay(text, ok) { var m = $("mk-msg"); m.textContent = text || ""; m.className = "msg" + (ok ? " ok" : ""); }
     function mkOptions() {
       getJson("/api/3d/slicer").then(function (o) {
@@ -597,17 +625,29 @@
           '<i style="background:' + esc(s.color || "#334") + '"></i>' + esc(s.label) + '</button>';
       }).join("") || '<span class="mk-stats">No spools loaded in the AMS: it will slice for PLA.</span>';
       $("mk-sup").checked = mk.supports;
+      var models = o.models || [];
+      $("mk-models").hidden = !models.length || !$("mk-job").hidden;  // (only while choosing)
+      $("mk-models-list").innerHTML = models.map(function (m) {
+        return '<button class="chip" data-model="' + esc(m.id) + '">' + esc(m.name.replace(/_/g, " ")) + '</button>';
+      }).join("");
     }
     function mkShow(j) {
       var busy = j.state === "slicing" || j.state === "new";
-      $("drop").hidden = true; $("mk-job").hidden = false;
-      $("mk-name").textContent = j.name;
+      $("drop").hidden = true; $("mk-models").hidden = true; $("mk-job").hidden = false;
+      $("mk-name").textContent = j.name.replace(/_/g, " ");
       $("mk-spin").hidden = !busy;
       $("mk-img").style.opacity = busy ? 0.25 : 1;
       if (!busy && j.state === "ready") $("mk-img").src = "/api/3d/jobs/" + encodeURIComponent(j.id) + "/preview.png?t=" + Date.now();
-      var r = j.result;
+      var r = j.result, o = j.options || {};
+      if (!busy && r) {  // (words like "in black" or "fine" may have changed the choices: show what was used)
+        mk.quality = o.quality || mk.quality; mk.slot = r.spool || mk.slot; mk.supports = !!o.supports; mkControls();
+      }
+      $("mk-understood").textContent = !busy && r && r.said && r.said.length ? "✓ " + r.said.join(", ") +
+        (r.missing ? " · no " + r.missing + " spool loaded" : "") : "";
+      $("mk-start").hidden = !(j.sent && j.state === "ready" && !j.started);
       $("mk-stats").textContent = busy ? "Bambu Studio is working out the layers…" : r ?
         "⏱ " + dur(r.minutes) + " · " + r.grams + " g of " + (r.colour ? r.colour + " " : "") + r.filament +
+        (r.copies > 1 ? " · " + r.copies + " copies" : "") +
         (r.size_mm && r.size_mm[2] ? " · " + r.size_mm.join(" × ") + " mm" : "") + " · " + r.plate + (r.warning ? " · ⚠️ " + r.warning : "") : "";
       $("mk-send").disabled = j.state !== "ready";
       $("mk-send").textContent = j.state === "sending" ? "Sending…" : j.sent ? "✅ On the printer (send again)" : "📤 Send to the printer";
@@ -624,10 +664,11 @@
     }
     function mkUpload(file) {
       if (!file) return;
-      $("drop").hidden = true; $("mk-job").hidden = false;
+      $("drop").hidden = true; $("mk-models").hidden = true; $("mk-job").hidden = false;
       $("mk-name").textContent = file.name; $("mk-spin").hidden = false; $("mk-img").removeAttribute("src");
       $("mk-stats").textContent = "Uploading…"; mkSay("");
-      var q = "?quality=" + encodeURIComponent(mk.quality) + "&slot=" + encodeURIComponent(mk.slot) + "&supports=" + (mk.supports ? 1 : 0);
+      var q = "?quality=" + encodeURIComponent(mk.quality) + "&slot=" + encodeURIComponent(mk.slot) + "&supports=" + (mk.supports ? 1 : 0) +
+        "&words=" + encodeURIComponent(mk.words);
       fetch("/api/3d/model" + q, { method: "POST", credentials: "same-origin", body: file,
         headers: { "X-Sentinel-Request": "1", "X-File-Name": encodeURIComponent(file.name), "Content-Type": "application/octet-stream" } })
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
@@ -639,7 +680,7 @@
     function mkReslice() {
       if (!mk.job) return;
       mkControls();
-      post("/api/3d/jobs/" + encodeURIComponent(mk.job) + "/slice", { quality: mk.quality, slot: mk.slot, supports: mk.supports })
+      post("/api/3d/jobs/" + encodeURIComponent(mk.job) + "/slice", { quality: mk.quality, slot: mk.slot, supports: mk.supports, words: mk.words })
         .then(function (r) { if (!r.ok) mkSay(r.d.error); mkPoll(); });
     }
     $("mk-file").onchange = function () { mkUpload(this.files[0]); this.value = ""; };
@@ -655,12 +696,47 @@
       if (b && b.getAttribute("data-slot") && b.getAttribute("data-slot") !== mk.slot) { mk.slot = b.getAttribute("data-slot"); mkReslice(); }
     };
     $("mk-sup").onchange = function () { mk.supports = this.checked; mkReslice(); };
-    $("mk-new").onclick = function () { mk.job = null; clearTimeout(mk.timer); $("mk-job").hidden = true; $("drop").hidden = false; mkSay(""); };
+    function wordsChanged() {
+      var w = $("mk-words").value.trim();
+      if (w === mk.words) return;
+      mk.words = w; mkReslice();
+    }
+    $("mk-words").onchange = wordsChanged;
+    $("mk-words").onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); wordsChanged(); } };
+    $("mk-models-list").onclick = function (e) {
+      var b = e.target.closest ? e.target.closest("button") : null;
+      if (!b || !b.getAttribute("data-model")) return;
+      $("drop").hidden = true; $("mk-models").hidden = true; $("mk-job").hidden = false; $("mk-spin").hidden = false;
+      $("mk-img").removeAttribute("src"); $("mk-name").textContent = b.textContent; $("mk-stats").textContent = "Slicing…"; mkSay("");
+      post("/api/3d/models/" + encodeURIComponent(b.getAttribute("data-model")) + "/job",
+        { quality: mk.quality, slot: mk.slot, supports: mk.supports, words: mk.words }).then(function (r) {
+          if (!r.ok) { mkSay(r.d.error); $("mk-spin").hidden = true; return; }
+          mk.job = r.d.id; mkPoll();
+        });
+    };
+    // Start: a fresh picture of the plate first, and a yes
+    $("mk-start").onclick = function () {
+      $("plate-img").src = "/api/3d/camera.jpg?t=" + Date.now();
+      $("plate").hidden = false;
+    };
+    $("plate-no").onclick = function () { $("plate").hidden = true; };
+    $("plate-yes").onclick = function () {
+      $("plate").hidden = true;
+      $("mk-start").disabled = true; mkSay("Starting…", true);
+      post("/api/3d/jobs/" + encodeURIComponent(mk.job) + "/start", {}).then(function (r) {
+        $("mk-start").disabled = false;
+        mkSay(r.ok ? r.d.message : r.d.error, r.ok); mkPoll(); load();
+      }).catch(function () { $("mk-start").disabled = false; mkSay("Couldn't reach Sentinel."); });
+    };
+    $("mk-new").onclick = function () {
+      mk.job = null; clearTimeout(mk.timer); $("mk-job").hidden = true; $("drop").hidden = false; mkSay("");
+      mk.words = ""; $("mk-words").value = ""; mkOptions();
+    };
     $("mk-send").onclick = function () {
       if (!mk.job) return;
       $("mk-send").disabled = true; $("mk-send").textContent = "Sending…"; mkSay("");
       post("/api/3d/jobs/" + encodeURIComponent(mk.job) + "/send", {}).then(function (r) {
-        mkSay(r.ok ? r.d.message : r.d.error, r.ok); mkPoll();
+        mkSay(r.ok ? r.d.message + " Check the plate, then Start." : r.d.error, r.ok); mkPoll();
       }).catch(function () { mkSay("Couldn't reach Sentinel."); mkPoll(); });
     };
     if (!TV) { mkOptions(); setInterval(mkOptions, 30000); }

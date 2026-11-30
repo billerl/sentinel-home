@@ -549,24 +549,68 @@ class Printer3D:
         if not self._request(payload):
             return False, "The printer isn't connected right now."
         app_logger.log("info", "printer3d_command", what=action, component="printer3d", action="command")
-        end = time.time() + 6.0
-        while time.time() < end:
-            with self._lock:
-                reply = self._replies.pop(seq, None)
-            if reply is not None:
-                if str(reply.get("result", "success")).lower() not in ("success", "ok", ""):
-                    reason = str(reply.get("reason") or reply.get("err_code") or "")[:120]
-                    app_logger.log("warning", "printer3d_command_refused", what=action, reason=reason,
-                                   component="printer3d", action="command")
-                    return False, ("The printer said no" + (f" ({reason})" if reason else "") +
-                                   ". Its newer firmware only takes this from Bambu's own apps unless Developer "
-                                   "Mode is on.")
-                break
-            time.sleep(0.2)
+        refused = self._refusal(self._wait_reply(seq, 6.0), action)
+        if refused:
+            return False, refused
         if action == "pause":
             self._paused_here = time.time()
         self._pushall()
         return True, done
+
+    def _wait_reply(self, seq: str, seconds: float) -> Optional[Dict[str, Any]]:
+        end = time.time() + seconds
+        while time.time() < end:
+            with self._lock:
+                reply = self._replies.pop(seq, None)
+            if reply is not None:
+                return reply
+            time.sleep(0.2)
+        return None
+
+    @staticmethod
+    def _refusal(reply: Optional[Dict[str, Any]], action: str) -> str:
+        """The printer's "no" in words ("" = it didn't say no)."""
+        if reply is None or str(reply.get("result", "success")).lower() in ("success", "ok", ""):
+            return ""
+        reason = str(reply.get("reason") or reply.get("err_code") or "")[:120]
+        app_logger.log("warning", "printer3d_command_refused", what=action, reason=reason, component="printer3d",
+                       action="command")
+        return ("The printer said no" + (f" ({reason})" if reason else "") +
+                ". Its newer firmware may only take this from Bambu's own apps unless Developer Mode is on.")
+
+    def start_print(self, remote: str, slot: str, md5: str, name: str) -> Tuple[bool, str]:
+        """Start a print file already on the printer's storage, fed from this AMS slot ("0-1" = AMS 1, slot 2).
+        The caller has had someone look at the plate first."""
+        if not self.online:
+            return False, "The printer isn't connected right now."
+        if self._printing():
+            return False, "It's busy with another print."
+        seq = self._next_seq()
+        m = re.fullmatch(r"(\d+)-(\d+)", slot or "")
+        ams, tray = (int(m.group(1)), int(m.group(2))) if m else (None, None)
+        payload = {"print": {
+            "sequence_id": seq, "command": "project_file", "param": "Metadata/plate_1.gcode",
+            "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0", "subtask_name": name,
+            "file": remote, "url": f"ftp:///{remote}", "md5": md5,
+            "timelapse": False, "bed_type": "auto", "bed_levelling": True, "flow_cali": True,
+            "vibration_cali": False, "layer_inspect": True,
+            "use_ams": ams is not None,
+            "ams_mapping": [ams * 4 + tray] if ams is not None else [-1],
+            "ams_mapping2": [{"ams_id": ams, "slot_id": tray}] if ams is not None else [{"ams_id": 255, "slot_id": 0}],
+        }}
+        if not self._request(payload):
+            return False, "The printer isn't connected right now."
+        app_logger.log("info", "printer3d_start_sent", component="printer3d", action="start")
+        refused = self._refusal(self._wait_reply(seq, 8.0), "start")
+        if refused:
+            return False, refused
+        end = time.time() + 25.0
+        while time.time() < end:  # (the reply alone isn't proof: wait for it to start getting ready)
+            if self._printing():
+                return True, f"Started {name}. I'll send a picture once the first layer is down."
+            time.sleep(0.5)
+        app_logger.log("warning", "printer3d_start_unclear", component="printer3d", action="start")
+        return False, "The printer didn't start it. Its screen may say why (or start it from Files there)."
 
     # ---- what the page shows
     def view(self) -> Dict[str, Any]:

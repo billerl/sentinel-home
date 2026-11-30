@@ -117,7 +117,21 @@ def register(app: Flask, ctx: WebContext) -> None:
             return _result(False, job_id)
         args = request.args
         engine.slicer.slice(job_id, args.get("quality", "standard")[:10], args.get("supports") == "1",
-                            args.get("slot", "")[:8])
+                            args.get("slot", "")[:8], unquote(args.get("words", ""))[:300])
+        return jsonify({"ok": True, "id": job_id})
+
+    @app.route("/api/3d/models/<model_id>/job", methods=["POST"])
+    def api_printer3d_model_job(model_id: str):
+        """A model sent before (the library), sliced again."""
+        err = _config_guard()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        ok, job_id = engine.slicer.job_from_model(model_id[:60], _who())
+        if not ok:
+            return _result(False, job_id)
+        engine.slicer.slice(job_id, str(body.get("quality") or "standard")[:10], body.get("supports") is True,
+                            str(body.get("slot") or "")[:8], str(body.get("words") or "")[:300])
         return jsonify({"ok": True, "id": job_id})
 
     @app.route("/api/3d/jobs/<job_id>")
@@ -158,7 +172,10 @@ def register(app: Flask, ctx: WebContext) -> None:
         body = request.get_json(silent=True) or {}
         if action == "slice":
             return _result(*engine.slicer.slice(job_id[:40], str(body.get("quality") or "standard")[:10],
-                                                body.get("supports") is True, str(body.get("slot") or "")[:8]))
+                                                body.get("supports") is True, str(body.get("slot") or "")[:8],
+                                                str(body.get("words") or "")[:300]))
         if action == "send":
             return _result(*engine.slicer.send(job_id[:40]))
+        if action == "start":  # (the page showed a fresh picture of the plate and asked first)
+            return _result(*engine.slicer.start(job_id[:40]))
         return jsonify({"error": "not found"}), 404

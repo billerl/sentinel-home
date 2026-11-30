@@ -683,6 +683,17 @@ Use this file as continuity across chats. At the **start** of a new session, ask
   Jobs in recorded_videos/printer3d/jobs/<id> (newest 30), in memory only. Page card "Print something"; Telegram:
   `TelegramNotifier.document_handler` -> `Engine._telegram_file` (download_file, 20 MB Bot API limit) -> photo +
   buttons p3d:send / p3d:slot (re-slice with another spool) / p3d:no.
+  **Plain words + library + Start** (`sentinel/engine/print_chat.py` = the Telegram/voice conversation, Engine.print_chat):
+  `slicer.parse_request` turns "fuzzy skin, 20% infill, black, 2 copies, a brim, 50% bigger" into process overrides
+  (fuzzy_skin external/all, sparse_infill_density/pattern, wall_loops, brim_type, enable_support/support_type,
+  ironing_type, spiral_mode), quality, spool (colour name/type/label vs the AMS), --scale, copies (the model path
+  repeated: --repetitions is refused by the CLI). The page's "Anything else?" box and a Telegram file's caption use it.
+  Every model goes to recorded_videos/printer3d/models/<slug>/ (model.<ext> + meta.json with `last` settings); "print
+  the shelf bracket again in black" (command "3d print by name", voice late, only claims when `match_model` finds a
+  kept model >= 0.72) slices with last time's settings + the new words, uploads, then Telegram gets the part + a FRESH
+  plate photo with ▶️ Start (p3d:start). Start = MQTT `project_file` (url ftp:///<file>, ams_mapping + ams_mapping2 for
+  the dual-nozzle models, md5 from the 3MF); success only once gcode_state turns PREPARE/RUNNING within 25 s. UNTESTED on
+  the real printer (no USB stick yet): the url form and whether the firmware accepts it without Developer Mode.
 - **Planes overhead** (2026-11-10; `sentinel/engine/planes.py`, `templates/planes.html`, `/planes`, `/api/planes`):
   "what plane is that?" / "any planes around?" (command "planes", voice stage late) and "show me the planes" on the
   TV (`_camera_page` -> `#map=planes`; grid.js opens `/planes` instead of `/where`). Positions: adsb.lol

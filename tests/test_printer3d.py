@@ -281,6 +281,44 @@ class TestAnswers(unittest.TestCase):
         self.assertEqual(sent[0]["system"]["led_mode"], "off")
 
 
+class TestStartPrint(unittest.TestCase):
+    def test_start_print_waits_for_the_printer_to_get_going(self):
+        h = Harness()
+        h.push(**status())
+        sent = []
+
+        def fake_request(payload):
+            sent.append(payload)
+            body = payload["print"]
+            h.p._on_message("t", json.dumps({"print": {"command": "project_file", "sequence_id": body["sequence_id"],
+                                                       "result": "success"}}).encode())
+            h.push(gcode_state="PREPARE", subtask_name="Hook", subtask_id="9")
+            return True
+
+        h.p._request = fake_request
+        ok, message = h.p.start_print("Hook.gcode.3mf", "0-1", "abc", "Hook")
+        self.assertTrue(ok, message)
+        body = sent[0]["print"]
+        self.assertEqual((body["command"], body["file"], body["ams_mapping"]), ("project_file", "Hook.gcode.3mf", [1]))
+        self.assertEqual(body["ams_mapping2"], [{"ams_id": 0, "slot_id": 1}])
+        self.assertFalse(h.p.start_print("Hook.gcode.3mf", "0-1", "abc", "Hook")[0])  # (busy now)
+
+    def test_refused_start_says_so(self):
+        h = Harness()
+        h.push(**status())
+
+        def refuse(payload):
+            h.p._on_message("t", json.dumps({"print": {"command": "project_file", "result": "failed",
+                                                       "sequence_id": payload["print"]["sequence_id"],
+                                                       "reason": "unauthorized"}}).encode())
+            return True
+
+        h.p._request = refuse
+        ok, message = h.p.start_print("Hook.gcode.3mf", "", "", "Hook")
+        self.assertFalse(ok)
+        self.assertIn("Developer Mode", message)
+
+
 class TestSetup(unittest.TestCase):
     def test_config_file_is_private_and_bad_codes_are_refused(self):
         p = Printer3D(tempfile.mkdtemp(), connect=False)

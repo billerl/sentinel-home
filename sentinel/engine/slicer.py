@@ -338,12 +338,146 @@ def safe_name(name: str) -> str:
     return re.sub(r"\s+", " ", base) or "model"
 
 
+NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                "ten": 10, "a couple of": 2, "a couple": 2, "a pair of": 2, "a dozen": 12}
+_NUM = r"(\d{1,3}|" + "|".join(sorted(NUMBER_WORDS, key=len, reverse=True)) + ")"
+INFILL_PATTERNS = {"3d honeycomb": "3dhoneycomb", "adaptive cubic": "adaptivecubic", "gyroid": "gyroid", "grid": "grid",
+                   "honeycomb": "honeycomb", "lightning": "lightning", "cubic": "cubic", "triangles": "triangles",
+                   "rectilinear": "rectilinear", "concentric": "concentric", "crosshatch": "crosshatch"}
+
+
+def _number(word: str) -> int:
+    return int(word) if word.isdigit() else NUMBER_WORDS.get(word, 1)
+
+
+def parse_request(text: str, slots: List[Dict[str, Any]] = ()) -> Dict[str, Any]:
+    """Print settings said in plain words ("fuzzy skin, 20% infill, black, 2 copies, a bit bigger") -> slicer
+    settings, size, copies, quality, supports and spool, plus what was understood, to say back."""
+    t = " " + re.sub(r"(?<!\d)[.,;:!?](?!\d)", " ", (text or "").lower()).replace("-", " ") + " "
+    t = re.sub(r"\s+", " ", t)
+    out: Dict[str, Any] = {"settings": {}, "scale": 1.0, "copies": 1, "quality": None, "supports": None,
+                           "slot": None, "said": [], "missing": ""}
+    settings, said = out["settings"], out["said"]
+    if re.search(r"\b(?:no|without) fuzz", t):
+        settings["fuzzy_skin"] = "none"
+    elif re.search(r"\bfuzz(?:y|ie)\b", t):
+        everywhere = re.search(r"fuzz\w* (?:skin )?(?:everywhere|all over|inside too|on the inside|on all walls)", t)
+        settings["fuzzy_skin"] = "all" if everywhere else "external"
+        said.append("fuzzy skin" + (" everywhere" if everywhere else ""))
+    m = re.search(r"(\d{1,3}) ?(?:%|percent) (?:infill|fill)\b|\b(?:infill|fill) (?:of |at |to |is )?(\d{1,3}) ?(?:%|percent)?",
+                  t)
+    if m:
+        n = max(0, min(100, int(m.group(1) or m.group(2))))
+        settings["sparse_infill_density"] = f"{n}%"
+        said.append(f"{n}% infill")
+    for words, value in INFILL_PATTERNS.items():
+        if re.search(rf"\b{words}\b", t) and (" infill" in t or " fill" in t or words in ("gyroid", "lightning")):
+            settings["sparse_infill_pattern"] = value
+            said.append(f"{words} infill")
+            break
+    m = re.search(rf"\b{_NUM} (?:walls?|perimeters?|wall loops?)\b|\b(?:walls?|perimeters?) (?:of |to |at )?(\d{{1,2}})\b", t)
+    if m:
+        n = max(1, min(20, _number(m.group(1) or m.group(2))))
+        settings["wall_loops"] = str(n)
+        said.append(f"{n} walls")
+    if re.search(r"\b(?:strong(?:er)?|sturdy|sturdier|tough(?:er)?|beefy|beefier)\b", t):
+        settings.setdefault("wall_loops", "4")
+        settings.setdefault("sparse_infill_density", "35%")
+        said.append(f"stronger ({settings['wall_loops']} walls, {settings['sparse_infill_density']} infill)")
+    if re.search(r"\b(?:no|without) (?:a )?brim\b", t):
+        settings["brim_type"] = "no_brim"
+    elif re.search(r"\b(?:mouse|brim) ears\b", t):
+        settings["brim_type"] = "brim_ears"
+        said.append("brim ears")
+    elif re.search(r"\bbrim\b", t):
+        settings["brim_type"] = "outer_only"
+        said.append("a brim")
+    if re.search(r"\b(?:no|without) supports?\b", t):
+        out["supports"] = False
+    elif re.search(r"\b(?:normal|regular|grid) supports?\b", t):
+        out["supports"] = True
+        settings["support_type"] = "normal(auto)"
+        said.append("normal supports")
+    elif re.search(r"\b(?:tree )?supports?\b|\bsupported\b", t):
+        out["supports"] = True
+        said.append("supports")
+    if re.search(r"\biron(?:ing|ed)?\b|\bsmooth(?:er)? tops?\b", t):
+        settings["ironing_type"] = "top"
+        said.append("ironing on top")
+    if re.search(r"\b(?:vase|spiral)(?: mode)?\b", t):
+        settings["spiral_mode"] = "1"
+        said.append("vase mode")
+    if re.search(r"\b(?:draft|fast|faster|quick|quickly|rough)\b", t):
+        out["quality"] = "draft"
+        said.append("draft quality")
+    elif re.search(r"\b(?:fine|high quality|detailed|best quality|smooth(?! tops?\b))\b", t):
+        out["quality"] = "fine"
+        said.append("fine quality")
+    elif re.search(r"\bstandard\b", t):
+        out["quality"] = "standard"
+    scale = 1.0
+    m = re.search(r"(\d{1,3}) ?(?:%|percent) (bigger|larger|smaller)\b", t)
+    if m:
+        scale = 1 + int(m.group(1)) / 100 * (-1 if m.group(2) == "smaller" else 1)
+    elif re.search(r"\b(?:scale(?:d)?|size(?:d)?|resize(?:d)?) (?:it )?(?:to |at |by )?(\d{1,3}) ?(?:%|percent)", t):
+        scale = int(re.search(r"\b(?:scale(?:d)?|size(?:d)?|resize(?:d)?) (?:it )?(?:to |at |by )?(\d{1,3}) ?(?:%|percent)",
+                              t).group(1)) / 100
+    elif re.search(r"\bhalf (?:the )?size\b|\bhalf as big\b", t):
+        scale = 0.5
+    elif re.search(r"\b(?:double|twice) (?:the )?size\b|\btwice as big\b", t):
+        scale = 2.0
+    elif re.search(r"\b(\d(?:\.\d+)?) ?(?:x|times) (?:bigger|larger|the size|size)\b", t):
+        scale = float(re.search(r"\b(\d(?:\.\d+)?) ?(?:x|times) (?:bigger|larger|the size|size)\b", t).group(1))
+    elif re.search(r"\ba (?:little|bit|touch) (?:bigger|larger)\b", t):
+        scale = 1.1
+    elif re.search(r"\ba (?:little|bit|touch) smaller\b", t):
+        scale = 0.9
+    scale = max(0.1, min(5.0, scale))
+    if abs(scale - 1) > 1e-6:
+        out["scale"] = round(scale, 3)
+        said.append(f"{round(scale * 100)}% size")
+    m = re.search(rf"\b{_NUM} (?:copies|copy|of them|times over)\b|\bx ?(\d{{1,2}})\b", t)
+    if m:
+        n = max(1, min(20, _number(m.group(1) or m.group(2))))
+        if n > 1:
+            out["copies"] = n
+            said.append(f"{n} copies")
+    best, best_score = None, 0
+    for s in slots:
+        score = 0
+        colour = colour_name(s.get("color") or "")
+        if colour and re.search(rf"\b{re.escape(colour)}\b", t):
+            score += 2
+        if s.get("type") and re.search(rf"\b{re.escape(s['type'].lower())}\b", t):
+            score += 1
+        if s.get("label") and re.search(rf"\b{re.escape(s['label'].lower())}\b", t):
+            score += 3
+        if score > best_score:
+            best, best_score = s, score
+    if best is not None:
+        out["slot"] = best["id"]
+        said.append(f"{colour_name(best.get('color') or '')} {best.get('label') or best.get('type')}".strip())
+    else:
+        wanted = next((c for c in sorted(COLOURS, key=len, reverse=True) if re.search(rf"\b{c}\b", t)), "")
+        if wanted:
+            out["missing"] = wanted
+    return out
+
+
+def _norm(name: str) -> str:
+    t = re.sub(r"[_\-]+", " ", (name or "").lower())
+    t = re.sub(r"\b(?:the|my|a|an|one|another|of those|again|model|file|stl)\b", " ", t)
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", "", t)).strip()
+
+
 class Slicer:
-    """Slicing jobs for the page and Telegram: one model each, re-sliced when the choices change."""
+    """Slicing jobs for the page, Telegram and Jarvis: one model each, re-sliced when the choices change. Every model
+    sent is kept in a small library (printer3d/models/<name>/) so it can be printed again by name."""
 
     def __init__(self, folder: str, printer: Any, find: Callable[[], Tuple[List[str], Optional[str]]] = find_studio,
                  send: Callable[..., Tuple[bool, str]] = upload) -> None:
         self.folder = os.path.join(folder, "printer3d", "jobs")
+        self.models_dir = os.path.join(folder, "printer3d", "models")
         self.printer = printer
         self._find = find
         self._send = send
@@ -373,10 +507,11 @@ class Slicer:
             for s in unit["slots"]:
                 if not s["empty"]:
                     slots.append({"id": f"{unit['id']}-{s['slot'] - 1}", "label": s["brand"] or s["type"],
-                                  "color": s["color"], "type": s["type"], "active": s["active"],
-                                  "where": f"{unit['name']} slot {s['slot']}"})
+                                  "color": s["color"], "colour": colour_name(s["color"]), "type": s["type"],
+                                  "active": s["active"], "where": f"{unit['name']} slot {s['slot']}"})
         return {"qualities": [[k, w] for k, w in QUALITY_WORDS.items()],  # (a list: JSON objects lose their order)
-                "slots": slots, "available": self.available()[0]}
+                "slots": slots, "available": self.available()[0],
+                "models": [{"id": m["id"], "name": m["name"]} for m in self.models()[:12]]}
 
     def _spool(self, slot_id: str) -> Dict[str, str]:
         state = self.printer.state()
@@ -396,6 +531,69 @@ class Slicer:
                     return spool
         return first or {"filament_id": "", "type": "PLA", "name": "PLA", "color": "#00D0D0", "slot": ""}
 
+    # ---- the models library
+    def models(self) -> List[Dict[str, Any]]:
+        out = []
+        try:
+            names = os.listdir(self.models_dir)
+        except OSError:
+            return []
+        for name in names:
+            try:
+                with open(os.path.join(self.models_dir, name, "meta.json"), encoding="utf-8") as f:
+                    meta = json.load(f)
+                if isinstance(meta, dict) and meta.get("id") == name:
+                    out.append(meta)
+            except (OSError, ValueError):
+                continue
+        return sorted(out, key=lambda m: -float(m.get("used") or m.get("added") or 0))
+
+    def _keep_model(self, data: bytes, name: str, ext: str) -> str:
+        mid = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50] or "model"
+        folder = os.path.join(self.models_dir, mid)
+        os.makedirs(folder, exist_ok=True)
+        for old in os.listdir(folder):
+            if old.startswith("model."):
+                os.remove(os.path.join(folder, old))
+        with open(os.path.join(folder, "model" + ext), "wb") as f:
+            f.write(data)
+        now = time.time()
+        self._write_meta({"id": mid, "name": name, "ext": ext, "added": now, "used": now, "size": len(data)})
+        return mid
+
+    def _write_meta(self, meta: Dict[str, Any]) -> None:
+        path = os.path.join(self.models_dir, meta["id"], "meta.json")
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(meta, f)
+        os.replace(path + ".tmp", path)
+
+    def find_model(self, words: str) -> Optional[Dict[str, Any]]:
+        """A kept model by (roughly) its name: "the shelf bracket" -> "Shelf_bracket_v2"."""
+        return self.match_model(words)[0]
+
+    def match_model(self, words: str) -> Tuple[Optional[Dict[str, Any]], float]:
+        """(the kept model nearest these words, how sure: 0-1), or (None, 0) when none is close enough."""
+        import difflib
+
+        want = _norm(words)
+        if not want:
+            return None, 0.0
+        best, best_score = None, 0.0
+        for meta in self.models():
+            have = _norm(meta["name"])
+            if not have:
+                continue
+            score = difflib.SequenceMatcher(None, want, have).ratio()
+            if want == have:
+                score = 1.0
+            elif set(want.split()) <= set(have.split()):
+                score = max(score, 0.85)
+            elif set(re.sub(r"\d+", "", have).split()) and set(re.sub(r"\d+", "", have).split()) <= set(want.split()):
+                score = max(score, 0.8)
+            if score > best_score:
+                best, best_score = meta, score
+        return (best, best_score) if best_score >= 0.72 else (None, 0.0)
+
     # ---- jobs
     def new_job(self, data: bytes, filename: str, who: str = "") -> Tuple[bool, str]:
         ext = os.path.splitext(filename or "")[1].lower()
@@ -408,18 +606,33 @@ class Slicer:
             return False, why
         if not self.printer.configured():
             return False, "No 3D printer is connected yet."
+        name = safe_name(filename)
+        mid = self._keep_model(data, name, ext)
+        app_logger.log("info", "slicer_job_new", size=len(data), kind=ext, component="slicer", action="new")
+        return self._job_for(mid, who)
+
+    def job_from_model(self, model_id: str, who: str = "") -> Tuple[bool, str]:
+        meta = next((m for m in self.models() if m["id"] == model_id), None)
+        if meta is None:
+            return False, "I don't have that model any more: send it again."
+        if not self.printer.configured():
+            return False, "No 3D printer is connected yet."
+        return self._job_for(model_id, who)
+
+    def _job_for(self, model_id: str, who: str) -> Tuple[bool, str]:
+        meta = next(m for m in self.models() if m["id"] == model_id)
+        meta["used"] = time.time()
+        self._write_meta(meta)
         job_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
         folder = os.path.join(self.folder, job_id)
         os.makedirs(folder, exist_ok=True)
-        model = os.path.join(folder, "model" + ext)
-        with open(model, "wb") as f:
-            f.write(data)
-        job = {"id": job_id, "name": safe_name(filename), "model": model, "folder": folder, "who": who,
-               "created": time.time(), "state": "new", "message": "", "options": {}, "result": None, "sent": None}
+        job = {"id": job_id, "name": meta["name"], "model_id": model_id,
+               "model": os.path.join(self.models_dir, model_id, "model" + meta["ext"]), "folder": folder, "who": who,
+               "created": time.time(), "state": "new", "message": "", "options": {}, "result": None, "sent": None,
+               "started": None}
         with self._lock:
             self._jobs[job_id] = job
         self._tidy()
-        app_logger.log("info", "slicer_job_new", size=len(data), kind=ext, component="slicer", action="new")
         return True, job_id
 
     def job(self, job_id: str) -> Optional[Dict[str, Any]]:
@@ -450,17 +663,23 @@ class Slicer:
         ok, buf = cv2.imencode(".jpg", out, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
         return buf.tobytes() if ok else None
 
-    def slice(self, job_id: str, quality: str = "standard", supports: bool = False, slot: str = "",
-              wait: bool = False) -> Tuple[bool, str]:
+    def slice(self, job_id: str, quality: Optional[str] = None, supports: Optional[bool] = None, slot: str = "",
+              words: str = "", wait: bool = False) -> Tuple[bool, str]:
+        """Slice (again) with these choices; ``words`` = anything said in plain words, which wins over the rest."""
+        asked = parse_request(words, self.options()["slots"]) if words.strip() else parse_request("")
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
                 return False, "That model has gone (they're kept for a while only). Send it again."
             if job["state"] in ("slicing", "sending"):
                 return False, "Still working on it."
-            job.update(state="slicing", message="Slicing…", result=None, sent=None,
-                       options={"quality": quality if quality in QUALITIES else "standard",
-                                "supports": bool(supports), "slot": slot})
+            q = asked["quality"] or (quality if quality in QUALITIES else "standard")
+            job.update(state="slicing", message="Slicing…", result=None, sent=None, started=None,
+                       options={"quality": q,
+                                "supports": asked["supports"] if asked["supports"] is not None else bool(supports),
+                                "slot": asked["slot"] or slot, "words": words.strip()[:300],
+                                "settings": asked["settings"], "scale": asked["scale"], "copies": asked["copies"],
+                                "said": asked["said"], "missing": asked["missing"]})
         thread = threading.Thread(target=self._slice, args=(job,), name="slicer", daemon=True)
         thread.start()
         if wait:
@@ -476,6 +695,13 @@ class Slicer:
             app_logger.log("error", "slicer_failed", error=str(e)[:300], component="slicer", action="slice")
         with self._lock:
             job.update(state="ready" if result else "failed", message=message, result=result)
+        if result and job.get("model_id"):  # (remembered: "print it again" means these settings)
+            meta = next((m for m in self.models() if m["id"] == job["model_id"]), None)
+            if meta is not None:
+                opts = job["options"]
+                meta["last"] = {"words": opts.get("words", ""), "slot": result.get("spool", ""),
+                                "quality": opts.get("quality"), "supports": opts.get("supports")}
+                self._write_meta(meta)
         app_logger.log("info", "slicer_done", ok=bool(result), seconds=round(time.time() - started, 1),
                        component="slicer", action="slice")
 
@@ -495,6 +721,8 @@ class Slicer:
         filament = profiles.filament(machine, spool["filament_id"], spool["type"])
         if process is None or filament is None:
             return None, "Bambu Studio's profiles don't cover this printer and filament."
+        if not os.path.isfile(job["model"]):
+            return None, "The model file has gone: send it again."
         folder = job["folder"]
         out = os.path.join(folder, "out")
         shutil.rmtree(out, ignore_errors=True)
@@ -507,16 +735,21 @@ class Slicer:
             process_data.update({"enable_support": "1", "support_type": "tree(auto)"})
         else:
             process_data["enable_support"] = "0"
+        process_data.update(opts.get("settings") or {})
         files = {"machine.json": profiles.flat("machine", machine), "process.json": process_data,
                  "filament.json": filament_data}
         for name, data in files.items():
             with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
                 json.dump(data, f)
         target = job["name"].replace(" ", "_") + ".gcode.3mf"
+        scale = float(opts.get("scale") or 1.0)
+        copies = max(1, min(20, int(opts.get("copies") or 1)))
         args = cmd + ["--orient", "1", "--arrange", "1",
                       "--load-settings", f"{folder}/machine.json;{folder}/process.json",
-                      "--load-filaments", f"{folder}/filament.json", "--slice", "0",
-                      "--export-3mf", target, "--outputdir", out, job["model"]]
+                      "--load-filaments", f"{folder}/filament.json"]
+        if abs(scale - 1) > 1e-6:
+            args += ["--scale", f"{scale:g}"]
+        args += ["--slice", "0", "--export-3mf", target, "--outputdir", out] + [job["model"]] * copies
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
         try:
             proc = self._run(["nice", "-n", "10"] + args, capture_output=True, text=True, timeout=SLICE_TIMEOUT,
@@ -533,6 +766,8 @@ class Slicer:
         path = os.path.join(out, target)
         if int(result.get("return_code", -1)) != 0 or not os.path.isfile(path):
             why = str(result.get("error_string") or "").strip()
+            if copies > 1 and "fit" in why.lower():
+                why += f" ({copies} copies may not fit on the plate)"
             return None, "Bambu Studio couldn't slice that model" + (f": {why}" if why else ".")
         plate = (result.get("sliced_plates") or [{}])[0]
         grams = sum(float(f.get("total_used_g") or 0) for f in plate.get("filaments") or [])
@@ -554,7 +789,8 @@ class Slicer:
         return {"file": target, "path": path, "minutes": round(minutes), "grams": round(grams, 1),
                 "size_mm": [round(float(box.get(k) or 0)) for k in ("width", "depth", "height")],
                 "process": process, "filament": spool["name"], "color": spool["color"],
-                "colour": colour_name(spool["color"]),
+                "colour": colour_name(spool["color"]), "copies": copies, "said": list(opts.get("said") or []),
+                "missing": opts.get("missing") or "",
                 "spool": spool["slot"], "plate": bed, "warning": warning[:200]}, "Ready."
 
     def send(self, job_id: str) -> Tuple[bool, str]:
@@ -572,11 +808,34 @@ class Slicer:
         app_logger.log("info", "slicer_sent", ok=ok, component="slicer", action="send")
         if not ok:
             return False, why
-        return True, (f"It's on the printer as {job['result']['file']}. When the plate is clear, start it from the "
-                      f"printer's screen: Files, then {job['result']['file']}.")
+        return True, f"It's on the printer as {job['result']['file']}."
+
+    def start(self, job_id: str) -> Tuple[bool, str]:
+        """Start a sent print (whoever asks has seen the plate is clear: the page and Telegram show it first)."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or not job.get("result"):
+                return False, "That print has gone: slice it again."
+            if not job.get("sent"):
+                return False, "Send it to the printer first."
+            if job.get("started") and time.time() - job["started"] < 600:
+                return False, "It was started already."
+        result = job["result"]
+        md5 = ""
+        try:
+            with zipfile.ZipFile(result["path"]) as z:
+                md5 = z.read("Metadata/plate_1.gcode.md5").decode("ascii", "ignore").strip()
+        except (OSError, KeyError, zipfile.BadZipFile):
+            pass
+        ok, message = self.printer.start_print(result["file"], result.get("spool") or "", md5, job["name"])
+        if ok:
+            with self._lock:
+                job["started"] = time.time()
+        app_logger.log("info", "slicer_start", ok=ok, component="slicer", action="start")
+        return ok, message
 
     def _tidy(self) -> None:
-        """Keep the newest jobs' files only."""
+        """Keep the newest jobs' files only (the models themselves stay in the library)."""
         try:
             names = sorted(n for n in os.listdir(self.folder) if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}", n))
         except OSError:
@@ -593,8 +852,9 @@ def describe(result: Dict[str, Any]) -> str:
 
     w, d, h = (result.get("size_mm") or [0, 0, 0])[:3]
     colour = f"{result['colour']} " if result.get("colour") else ""
+    copies = int(result.get("copies") or 1)
     return (f"About {minutes_words(result['minutes'])} and {result['grams']:g} g of {colour}{result['filament']}"
-            + (f" ({w} x {d} x {h} mm)" if h else "") + ".")
+            + (f" for {copies} copies" if copies > 1 else "") + (f" ({w} x {d} x {h} mm)" if h else "") + ".")
 
 
 

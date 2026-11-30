@@ -84,8 +84,9 @@ class TelegramNotifier:
         # Set by the engine: a 📍 pin someone sent (chat_id, lat, lon, venue title) and a check that
         # may claim the next typed message (the pin's name); returns True when it handled the text.
         self.location_handler: Optional[Callable[[str, float, float, str], None]] = None
-        # (chat, file name, Telegram's file id, size): a file sent to the bot, like a 3D model to print; True = taken
-        self.document_handler: Optional[Callable[[str, str, str, int], bool]] = None
+        # (chat, file name, Telegram's file id, size, caption): a file sent to the bot, like a 3D model to print;
+        # True = taken
+        self.document_handler: Optional[Callable[[str, str, str, int, str], bool]] = None
         self.text_interceptor: Optional[Callable[[str, str], bool]] = None
         self.update_settings(settings)
 
@@ -132,7 +133,8 @@ class TelegramNotifier:
             "- Show me the planes (on the TV) — a map of the planes near the house\n"
             "- How's the print going? / Is the 3D printer done? — the 3D printer's progress, with a camera picture\n"
             "- Show the 3D printer on the TV — its camera and progress full screen\n"
-            "- Send a 3D model file here (.stl, .3mf, .obj, .step, up to 20 MB) — sliced for the 3D printer, with a picture, time and filament; tap Send to put it on the printer\n"
+            "- Send a 3D model file here (.stl, .3mf, .obj, .step, up to 20 MB), with settings in the caption if you like (fuzzy skin, 20% infill, black, 2 copies, a brim, 50% bigger) — sliced for the 3D printer with a picture, time and filament; Send puts it on the printer, then Start under a picture of the plate\n"
+            "- Print the shelf bracket again (in black with fuzzy skin) — a model sent before, by name; Start is tapped on Telegram\n"
             "- Let's play Yahtzee — the family dice game on the TV, with a QR code to join (if its address is set)\n"
             "- Soundbar volume up 3 times / Heater power — a button taught on the Remotes page (BroadLink)\n"            "- (voice) Volume up / Volume 50 (Jarvis's speaker) / Spotify up (the music) / Turn the Jabra down / Speak quieter — Jarvis's own speaker (the Jabra, in percent)\n"
             "- Set the heater to 70 / How warm is it inside? / Stop holding the temperature — the heater thermostat\n\n"
@@ -592,7 +594,8 @@ class TelegramNotifier:
                 app_logger.log("info", "telegram_file_received", chat_id=chat_id, size=int(doc.get("file_size") or 0),
                                kind=os.path.splitext(name)[1].lower()[:8], component="telegram", action="listen")
                 try:
-                    taken = self.document_handler(chat_id, name, str(doc["file_id"]), int(doc.get("file_size") or 0))
+                    taken = self.document_handler(chat_id, name, str(doc["file_id"]), int(doc.get("file_size") or 0),
+                                                  str(message.get("caption") or "")[:300])
                 except Exception as e:  # (never stop listening over one file)
                     app_logger.log("error", "telegram_file_failed", error_message=str(e)[:300], component="telegram",
                                    action="listen")

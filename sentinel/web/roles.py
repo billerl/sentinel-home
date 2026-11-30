@@ -114,7 +114,7 @@ ACCESS: Dict[str, Rule] = {
     "printer3d_page": USER, "api_printer3d": USER, "api_printer3d_camera": USER, "api_printer3d_action": USER,
     "printer3d_print_file": USER, "api_printer3d_setup": ADMIN,
     "api_printer3d_slicer": USER, "api_printer3d_model": USER, "api_printer3d_job": USER,
-    "printer3d_job_preview": USER, "api_printer3d_job_action": USER,
+    "printer3d_job_preview": USER, "api_printer3d_job_action": USER, "api_printer3d_model_job": USER,
     # routines: a user makes and changes only their own (checked in the route)
     "routines_page": USER, "api_routines": USER, "api_routines_save": USER, "api_routines_check": USER,
     "api_routines_action": USER,
