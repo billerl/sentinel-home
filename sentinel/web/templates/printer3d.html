@@ -301,6 +301,7 @@
             <div class="understood" id="mk-understood"></div>
             <button class="go" id="mk-send" disabled>📤 Send to the printer</button>
             <button class="start" id="mk-start" hidden>▶️ Start printing</button>
+            <button class="linkish" id="mk-unlock" hidden>Turned on the printer's Developer Mode? Let Sentinel start prints</button>
             <button class="linkish" id="mk-new">Choose a different model</button>
             <div class="msg" id="mk-msg"></div>
             </div>
@@ -644,7 +645,9 @@
       }
       $("mk-understood").textContent = !busy && r && r.said && r.said.length ? "✓ " + r.said.join(", ") +
         (r.missing ? " · no " + r.missing + " spool loaded" : "") : "";
-      $("mk-start").hidden = !(j.sent && j.state === "ready" && !j.started);
+      var canStart = !last || last.can_start !== false;
+      $("mk-start").hidden = !(canStart && j.sent && j.state === "ready" && !j.started);
+      $("mk-unlock").hidden = canStart || !j.sent;
       $("mk-stats").textContent = busy ? "Bambu Studio is working out the layers…" : r ?
         "⏱ " + dur(r.minutes) + " · " + r.grams + " g of " + (r.colour ? r.colour + " " : "") + r.filament +
         (r.copies > 1 ? " · " + r.copies + " copies" : "") +
@@ -720,12 +723,16 @@
       $("plate").hidden = false;
     };
     $("plate-no").onclick = function () { $("plate").hidden = true; };
+    $("mk-unlock").onclick = function () {
+      post("/api/3d/action", { action: "allow_start" }).then(function (r) { mkSay(r.ok ? r.d.message : r.d.error, r.ok); load(); mkPoll(); });
+    };
     $("plate-yes").onclick = function () {
       $("plate").hidden = true;
       $("mk-start").disabled = true; mkSay("Starting…", true);
       post("/api/3d/jobs/" + encodeURIComponent(mk.job) + "/start", {}).then(function (r) {
         $("mk-start").disabled = false;
-        mkSay(r.ok ? r.d.message : r.d.error, r.ok); mkPoll(); load();
+        mkSay(r.ok ? r.d.message : r.d.error, r.ok);
+        load(); setTimeout(mkPoll, 600);
       }).catch(function () { $("mk-start").disabled = false; mkSay("Couldn't reach Sentinel."); });
     };
     $("mk-new").onclick = function () {
@@ -736,7 +743,8 @@
       if (!mk.job) return;
       $("mk-send").disabled = true; $("mk-send").textContent = "Sending…"; mkSay("");
       post("/api/3d/jobs/" + encodeURIComponent(mk.job) + "/send", {}).then(function (r) {
-        mkSay(r.ok ? r.d.message + " Check the plate, then Start." : r.d.error, r.ok); mkPoll();
+        mkSay(r.ok ? r.d.message + (last && last.can_start === false ? "" : " Check the plate, then Start.") : r.d.error, r.ok);
+        mkPoll();
       }).catch(function () { mkSay("Couldn't reach Sentinel."); mkPoll(); });
     };
     if (!TV) { mkOptions(); setInterval(mkOptions, 30000); }

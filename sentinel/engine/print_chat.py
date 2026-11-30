@@ -131,6 +131,10 @@ class PrintChat:
                 self.telegram.send_text_with_buttons(chat, "⚠️ " + message,
                                                      [[("📤 Try again", f"p3d:send:{job_id}")]])
             return False, message
+        if not getattr(self.printer, "can_start", True):  # (the printer takes a start only from Bambu's own apps)
+            for chat in chats:
+                self.telegram.reply_to_chat(chat, "✅ " + message)
+            return True, message
         jpeg = self.printer.camera.snapshot(wait=12.0)
         text = f"✅ {message}\nThis is the plate right now: is it clear?"
         buttons = [[("▶️ Start printing", f"p3d:start:{job_id}")], [("✖️ Not now", f"p3d:no:{job_id}")]]
@@ -174,6 +178,9 @@ class PrintChat:
         threading.Thread(target=self._by_name, args=(chats, job_id, words, last, spoken), name="print-by-name",
                          daemon=True).start()
         how = f" ({words})" if words else (" the same way as last time" if last.get("words") else "")
+        if not getattr(self.printer, "can_start", True):
+            return (f"Slicing {meta['name'].replace('_', ' ')}{how}. I'll put it on the printer's USB stick: start it "
+                    f"from Bambu Handy when the plate's clear.")
         return (f"Slicing {meta['name'].replace('_', ' ')}{how}. I'll put it on the printer and send a picture of the "
                 f"plate to Telegram: tap Start there when it's clear.")
 
@@ -200,5 +207,10 @@ class PrintChat:
             from sentinel.engine.printer3d import minutes_words
 
             said = f"{job['name'].replace('_', ' ')} is ready: about {minutes_words(r['minutes'])} and {r['grams']:.0f} grams."
-            said += " Tap Start on Telegram when the plate's clear." if sent else " But " + message
+            if not sent:
+                said += " But " + message
+            elif getattr(self.printer, "can_start", True):
+                said += " Tap Start on Telegram when the plate's clear."
+            else:
+                said += " It's on the printer: start it from Bambu Handy."
             self.speak(said)

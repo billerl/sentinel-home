@@ -809,6 +809,9 @@ class Slicer:
         app_logger.log("info", "slicer_sent", ok=ok, component="slicer", action="send")
         if not ok:
             return False, why
+        if not getattr(self.printer, "can_start", True):
+            return True, (f"It's on the printer's USB stick as {job['result']['file']}: start it from Bambu Handy or "
+                          f"the printer's screen (Files).")
         return True, f"It's on the printer as {job['result']['file']}."
 
     def start(self, job_id: str) -> Tuple[bool, str]:

@@ -521,7 +521,16 @@ class Printer3D:
             return self._state.get("gcode_state") in ("RUNNING", "PREPARE", "PAUSE")
 
     # ---- commands from the page
+    @property
+    def can_start(self) -> bool:
+        """False once the printer has refused a start (newer firmware takes it only from Bambu's own apps)."""
+        return not self.journal.get("start_locked")
+
     def command(self, action: str, value: Any = None) -> Tuple[bool, str]:
+        if action == "allow_start":  # ("I've turned Developer Mode on": try starting prints from here again)
+            self.journal["start_locked"] = False
+            self._save_journal()
+            return True, "OK: Sentinel will offer Start again."
         if not self.online:
             return False, "The printer isn't connected right now."
         seq = self._next_seq()
@@ -601,9 +610,12 @@ class Printer3D:
         if not self._request(payload):
             return False, "The printer isn't connected right now."
         app_logger.log("info", "printer3d_start_sent", component="printer3d", action="start")
-        refused = self._refusal(self._wait_reply(seq, 8.0), "start")
-        if refused:
-            return False, refused
+        reply = self._wait_reply(seq, 8.0)
+        if self._refusal(reply, "start"):
+            self.journal["start_locked"] = True  # (remembered: from now on the file goes on, Handy starts it)
+            self._save_journal()
+            return False, ("The printer only takes a start from Bambu's own apps. It's on its USB stick: start it "
+                           "from Bambu Handy or the printer's screen (Files).")
         end = time.time() + 25.0
         while time.time() < end:  # (the reply alone isn't proof: wait for it to start getting ready)
             if self._printing():
@@ -643,6 +655,7 @@ class Printer3D:
             "problem": self._problem(s),
             "wifi": s.get("wifi_signal") or "",
             "camera": {"open": self.camera.open, "error": self.camera.error},
+            "can_start": self.can_start,
             "history": [dict(p) for p in self.journal.get("prints", [])[:40]],
             "now": time.time(),
         }
