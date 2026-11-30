@@ -87,6 +87,7 @@ class TelegramNotifier:
         # (chat, file name, Telegram's file id, size, caption): a file sent to the bot, like a 3D model to print;
         # True = taken
         self.document_handler: Optional[Callable[[str, str, str, int, str], bool]] = None
+        self.photo_handler: Optional[Callable[[str, str, str, str], None]] = None  # (chat, file id, name, caption)
         self.text_interceptor: Optional[Callable[[str, str], bool]] = None
         self.update_settings(settings)
 
@@ -602,11 +603,22 @@ class TelegramNotifier:
                     taken = True
                 if taken:
                     continue
+                if self.photo_handler is not None and os.path.splitext(name)[1].lower() in (".jpg", ".jpeg", ".png",
+                                                                                           ".heic", ".webp"):
+                    self._photo(chat_id, message, str(doc["file_id"]), name)  # (sent as a file: full size)
+                    continue
+            sizes = message.get("photo")
+            if isinstance(sizes, list) and sizes and self.photo_handler is not None:
+                biggest = max((p for p in sizes if isinstance(p, dict) and p.get("file_id")),
+                              key=lambda p: int(p.get("width") or 0) * int(p.get("height") or 0), default=None)
+                if biggest is not None:
+                    self._photo(chat_id, message, str(biggest["file_id"]), "photo.jpg")
+                    continue
             if not text:
                 app_logger.log("info", "telegram_message_ignored", chat_id=chat_id,
                                reason="no text (photo, voice or sticker)", component="telegram", action="listen")
                 self._send_message_to_chat(chat_id, "I can only read typed messages (and 📍 location pins, to name a "
-                                                    "place). Send Help for what I can do.")
+                                                    "place; photos go to Claude). Send Help for what I can do.")
                 continue
             app_logger.log("info", "telegram_message_received", chat_id=chat_id, length=len(text),
                            component="telegram", action="listen")
@@ -726,6 +738,16 @@ class TelegramNotifier:
             chat_id,
             f"Sentinel notifications paused for {minutes} minutes.",
         )
+
+    def _photo(self, chat_id: str, message: Dict[str, Any], file_id: str, name: str) -> None:
+        sender = message.get("from") if isinstance(message.get("from"), dict) else {}
+        self.chat_names[chat_id] = str(sender.get("first_name") or "")[:40]
+        app_logger.log("info", "telegram_photo_received", chat_id=chat_id, component="telegram", action="listen")
+        try:
+            self.photo_handler(chat_id, file_id, name, str(message.get("caption") or "")[:300])
+        except Exception as e:  # (never stop listening over one photo)
+            app_logger.log("error", "telegram_photo_failed", error_message=str(e)[:300], component="telegram",
+                           action="listen")
 
     def download_file(self, file_id: str, max_bytes: int = 20 * 1024 * 1024) -> Optional[bytes]:
         """A file someone sent the bot (the Bot API hands out files up to 20 MB); None if it can't be had."""

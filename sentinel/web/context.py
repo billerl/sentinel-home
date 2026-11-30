@@ -58,10 +58,12 @@ class WebContext:
         self._device_failures[ip] = recent
         return len(recent) >= 20
 
-    def device_login_failed(self, ip: str, what: str) -> None:
+    def device_login_failed(self, ip: str, what: str, username: str = "") -> None:
         self._device_failures.setdefault(ip, []).append(time.time())
+        # (the username a phone tried, never its key: says whose phone has the wrong login)
+        user = re.sub(r"[^\w.@-]", "", username or "")[:40]
         app_logger.log("warning", "location_auth_failed", what=what, ip=ip, component="web_server",
-                       action="location")
+                       action="location", **({"username": user} if user else {}))
 
     def session_token(self) -> Optional[str]:
         return request.cookies.get("sentinel_session")

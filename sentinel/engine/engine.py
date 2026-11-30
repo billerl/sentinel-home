@@ -11,6 +11,7 @@ import os
 import itertools
 import re
 import threading
+import uuid
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
@@ -554,6 +555,7 @@ class Engine:
         self.telegram.question_filter = self.commands.claims
         self.telegram.location_handler = self.family.on_telegram_pin
         self.telegram.document_handler = self.print_chat.on_file  # (a 3D model to print)
+        self.telegram.photo_handler = self.photo_for_claude  # (photos go to Claude, e.g. "this is how it fits")
         self.telegram.text_interceptor = self.family.name_pinned_place
         self.telegram.switch_filter = self.switches.understands
         self.telegram.assistant_available = self.assistant.enabled
@@ -1439,6 +1441,26 @@ class Engine:
         for chat_id in self.telegram.chat_ids:
             self.telegram.reply_to_chat(chat_id, f"📝 Note for Claude (as Jezebel heard it):\n{text}")
         return "Got it, I've saved that for Claude."
+
+    PHOTOS_FOR_CLAUDE = os.path.join(os.path.dirname(NOTES_FILE), "for-claude")
+
+    def photo_for_claude(self, chat_id: str, file_id: str, name: str, caption: str) -> None:
+        """A photo sent to the bot: saved where Claude can look at it, and a note says so (with its caption)."""
+        def fetch() -> None:
+            data = self.telegram.download_file(file_id)
+            if not data:
+                self.telegram.reply_to_chat(chat_id, "📷 I couldn't fetch that photo from Telegram. Try again?")
+                return
+            ext = os.path.splitext(name)[1].lower() or ".jpg"
+            os.makedirs(self.PHOTOS_FOR_CLAUDE, exist_ok=True)
+            path = os.path.join(self.PHOTOS_FOR_CLAUDE, time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4] + ext)
+            with open(path, "wb") as f:
+                f.write(data)
+            who = self.telegram.chat_names.get(chat_id, "")
+            self.note_for_claude(f"PHOTO (Telegram{', from ' + who if who else ''}): {path}"
+                                 + (f' | they said: "{caption.strip()}"' if caption.strip() else ""))
+            self.telegram.reply_to_chat(chat_id, "📷 Passed to Claude.")
+        threading.Thread(target=fetch, name="photo-for-claude", daemon=True).start()
 
     def note_for_claude(self, text: str) -> None:
         """One line in claude-notes.md (a running Claude session watches the file and picks it up)."""

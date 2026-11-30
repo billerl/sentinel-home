@@ -39,7 +39,7 @@ def register(app: Flask, ctx: WebContext) -> None:
         payload = request.get_json(silent=True, force=True)
         reply = engine.family.owntracks_post(creds.username if creds else "", creds.password if creds else "", payload)
         if reply is None:
-            _location_failed(ip, "phone login")
+            _location_failed(ip, "phone login", creds.username if creds else "")
             return Response("[]", status=401, mimetype="application/json",
                             headers={"WWW-Authenticate": 'Basic realm="Sentinel"'})
         return jsonify(reply)

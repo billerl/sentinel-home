@@ -186,6 +186,20 @@ class TestTelegramRouting(unittest.TestCase):
             n._process_pause_commands()
         self.assertIn("typed messages", n._sent[0])
 
+    def test_photos_go_to_the_photo_handler_biggest_size(self):
+        n = self.notifier(True)
+        got = []
+        n.photo_handler = lambda *a: got.append(a)
+        body = json.dumps({"ok": True, "result": [{"update_id": 3, "message": {
+            "chat": {"id": 42}, "from": {"first_name": "Sam"}, "caption": "how it fits",
+            "photo": [{"file_id": "small", "width": 90, "height": 60}, {"file_id": "big", "width": 1280, "height": 960}]}}]})
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = body.encode()
+        with mock.patch("urllib.request.urlopen", return_value=resp):
+            n._process_pause_commands()
+        self.assertEqual(got, [("42", "big", "photo.jpg", "how it fits")])
+        self.assertEqual(n._sent, [])
+
     def test_half_known_command_goes_to_claude(self):
         n = self.notifier(True)
         self.feed(n, "enable lasers")
