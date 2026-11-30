@@ -180,7 +180,7 @@ class PrintChat:
         how = f" ({words})" if words else (" the same way as last time" if last.get("words") else "")
         if not getattr(self.printer, "can_start", True):
             return (f"Slicing {meta['name'].replace('_', ' ')}{how}. I'll put it on the printer's USB stick: start it "
-                    f"from Bambu Handy when the plate's clear.")
+                    f"on the printer's screen (Files) when the plate's clear.")
         return (f"Slicing {meta['name'].replace('_', ' ')}{how}. I'll put it on the printer and send a picture of the "
                 f"plate to Telegram: tap Start there when it's clear.")
 
@@ -212,5 +212,5 @@ class PrintChat:
             elif getattr(self.printer, "can_start", True):
                 said += " Tap Start on Telegram when the plate's clear."
             else:
-                said += " It's on the printer: start it from Bambu Handy."
+                said += " It's on the printer: start it on the printer's screen."
             self.speak(said)

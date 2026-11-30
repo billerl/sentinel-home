@@ -612,10 +612,10 @@ class Printer3D:
         app_logger.log("info", "printer3d_start_sent", component="printer3d", action="start")
         reply = self._wait_reply(seq, 8.0)
         if self._refusal(reply, "start"):
-            self.journal["start_locked"] = True  # (remembered: from now on the file goes on, Handy starts it)
+            self.journal["start_locked"] = True  # (remembered: from now on the file goes on, the printer's screen starts it)
             self._save_journal()
             return False, ("The printer only takes a start from Bambu's own apps. It's on its USB stick: start it "
-                           "from Bambu Handy or the printer's screen (Files).")
+                           "on the printer's screen (Files).")
         end = time.time() + 25.0
         while time.time() < end:  # (the reply alone isn't proof: wait for it to start getting ready)
             if self._printing():

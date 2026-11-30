@@ -383,15 +383,15 @@ class TestPrintChat(TestJobs):
         self.assertEqual(len(self.s.printer.started), 1)
         self.assertFalse(self.chat.button("42", 7, "cmd:1", "cb"))
 
-    def test_when_the_printer_wont_take_a_start_it_points_to_handy(self):
+    def test_when_the_printer_wont_take_a_start_it_points_to_its_screen(self):
         self.s.printer.can_start = False
         understood = self.chat.understood("print the shelf bracket")
         with self.run_threads_inline():
             reply = self.chat.print_by_name(understood, ["42"], spoken=True)
-        self.assertIn("Bambu Handy", reply)
+        self.assertIn("printer's screen", reply)
         self.assertFalse([a for k, a in self.tg.out if k == "send_photo_with_buttons"])  # (no Start button)
-        self.assertTrue(any("Bambu Handy" in str(a) for k, a in self.tg.out if k == "reply_to_chat"))
-        self.assertIn("Bambu Handy", self.said[-1])
+        self.assertTrue(any("printer's screen" in str(a) for k, a in self.tg.out if k == "reply_to_chat"))
+        self.assertIn("printer's screen", self.said[-1])
 
     def test_file_with_a_caption(self):
         self.tg.download_file = lambda file_id: b"solid x"

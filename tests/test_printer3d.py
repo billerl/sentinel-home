@@ -317,7 +317,7 @@ class TestStartPrint(unittest.TestCase):
         self.assertTrue(h.p.view()["can_start"])
         ok, message = h.p.start_print("Hook.gcode.3mf", "", "", "Hook")
         self.assertFalse(ok)
-        self.assertIn("Bambu Handy", message)
+        self.assertIn("printer's screen", message)
         self.assertFalse(h.p.can_start)  # (remembered, across restarts too)
         self.assertFalse(Printer3D(h.dir, connect=False).can_start)
         self.assertTrue(h.p.command("allow_start")[0])
