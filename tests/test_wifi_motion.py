@@ -209,6 +209,12 @@ class SensorsTest(unittest.TestCase):
         b.last_seen = time.time()
         self.assertFalse(self.wm.forget_board("8d24")[0])  # still connected: it would come straight back
         b.last_seen = time.time() - wifi_motion.OFFLINE_AFTER - 1
+        ok, why = self.wm.forget_board("8d24")
+        self.assertFalse(ok)  # Sentinel only just started: every board looks away until it checks in
+        self.assertIn("just started", why)
+        self.assertFalse(self.wm.view()["boards"][1]["can_forget"])
+        self.wm._started -= 2 * wifi_motion.OFFLINE_AFTER
+        self.assertTrue(self.wm.view()["boards"][1]["can_forget"])  # (sorted by name: beb4, Feather)
         self.assertTrue(self.wm.forget_board("8d24")[0])
         self.assertFalse(self.wm.forget_board("ffff")[0])
         view = self.wm.view(now=NOW)

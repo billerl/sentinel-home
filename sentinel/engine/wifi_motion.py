@@ -248,6 +248,7 @@ class WifiMotion:
         self._csv_day = ""
         self._csv_file = None
         self._csv = None
+        self._started = time.time()  # every board looks "not connected" until it has checked in once since then
         self._load()
 
     # ---- known boards (id -> last address) and line names ----
@@ -706,6 +707,9 @@ class WifiMotion:
             self._save()
         return True, "renamed"
 
+    def _can_forget(self, board: Board, now: float) -> bool:
+        return now - board.last_seen >= OFFLINE_AFTER and now - self._started >= 2 * OFFLINE_AFTER
+
     def forget_board(self, bid: str) -> Tuple[bool, str]:
         """Drop a board that's gone for good (unplugged, retired): it, every path to it, and their names and
         movement lines. One still switched on says hello within 30 s and comes straight back, so only a board
@@ -715,8 +719,10 @@ class WifiMotion:
             board = self._boards.get(bid)
             if board is None:
                 return False, "That board isn't known."
-            if now - board.last_seen < OFFLINE_AFTER:
-                return False, "That board is still connected: unplug it first, or it comes straight back."
+            if not self._can_forget(board, now):
+                return False, ("That board is still connected: unplug it first, or it comes straight back."
+                               if now - self._started >= 2 * OFFLINE_AFTER else
+                               "Sentinel has only just started: give the boards a minute to check in first.")
             del self._boards[bid]
             for lid in [lid for lid, line in self._lines.items() if line.board.id == bid or line.link == bid]:
                 del self._lines[lid]
@@ -830,6 +836,7 @@ class WifiMotion:
                     "directions": ends,
                 })
             boards = [{"id": b.id, "name": self._board_name(b.id), "named": bool(b.name), "ip": b.ip, "fw": b.fw,
-                       "online": now - b.last_seen < OFFLINE_AFTER, "battery": b.battery}
+                       "online": now - b.last_seen < OFFLINE_AFTER, "battery": b.battery,
+                       "can_forget": self._can_forget(b, now)}
                       for b in sorted(self._boards.values(), key=lambda b: (b.name or b.id).lower())]
         return {"sensors": out, "boards": boards, "now": now}

@@ -241,7 +241,7 @@
       return '<div class="board"><div class="bname">' + esc(b.name) + '<small>' + esc(info) + '</small></div>' +
         '<button class="ghost" type="button" onclick="flashBoard(\'' + esc(b.id) + '\')">Flash light</button>' +
         '<button class="ghost" type="button" onclick="startBoardRename(\'' + esc(b.id) + '\')">Rename</button>' +
-        (b.online ? '' : '<button class="ghost" type="button" onclick="forgetBoard(\'' + esc(b.id) + '\', \'' +
+        (!b.can_forget ? '' : '<button class="ghost" type="button" onclick="forgetBoard(\'' + esc(b.id) + '\', \'' +
           esc(b.name) + '\')">Forget</button>') +
         (renamingBoard === b.id ? '<div class="rename"><input id="brn" maxlength="30" value="' + esc(b.named ? b.name : "") + '">' +
           '<button type="button" onclick="saveBoardRename(\'' + esc(b.id) + '\')">Save</button>' +
