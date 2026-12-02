@@ -121,6 +121,17 @@ Use this file as continuity across chats. At the **start** of a new session, ask
     car" rule). `HouseholdStore.use_fingerprint` redoes saved photos made with the other model from their crops
     at startup (engine thread `_use_car_fingerprints`; `ready` False meanwhile, so nothing is named); the
     `clip` column keeps CLIP's embedding for the body type used in suggestion groups.
+    Car vote (`sentinel/engine/car_vote.py`, LOG ONLY so far): once per light per parking, ~3 min after a car
+    parks, the tracker hands the 224 px crop + the fingerprints' scores to `CarVote` (`PresenceTracker.voter`).
+    A background thread asks the offline helper's Ollama: Qwen 3.5 4B picks the family car from each car's
+    `looks` text (vehicles.looks, e.g. "red pickup with a ladder rack"; cars without one aren't offered);
+    only when it disagrees with the fingerprints' best guess is Gemma 3 4B asked (~1 min a photo here); 2 of 3
+    wins, all different = not sure. Results go to `recorded_videos/car_votes.jsonl` + `.car_votes/` photos
+    (14 days) and a `car_vote` log line; nothing is renamed yet. Skips quietly without Ollama or the models;
+    waits while the offline helper answers someone; keep_alive 30 s so llama-server memory doesn't grow over
+    many photos (it hit the service's 10 GB cap after ~25 in a row). Settings: `car_vote_enabled`,
+    `car_vote_models`. Measured on 51 labelled family photos: fingerprints 39 right; vote 44 right, 2 wrong,
+    5 not sure (night infrared is the weak spot: no paint colour).
   - Live page on phones (≤760 px wide, or a short touch screen in landscape): page scrolls, cameras stack
     (two across in landscape), and "Live / Events" tabs at the bottom; Events adds a tap-friendly clip
     list (newest first) under the timeline bars. Desktop layout is unchanged.

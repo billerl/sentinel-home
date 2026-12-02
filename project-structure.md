@@ -62,6 +62,7 @@ sentinel-home/                         # repository root
     │   │                              #   recording, clip requests, reconnect with backoff)
     │   ├── objects.py                 # Detection worker, tracking, plain-English descriptions
     │   ├── household.py               # Family cars: photo references, recognition, who's home
+    │   ├── car_vote.py                # Fingerprints + two local vision AIs vote on whose car is parked (log only)
     │   ├── camera_light.py            # Camera white light on for cars at night (admin login: camera_admin.json)
     │   ├── planes.py                  # Planes near the house (adsb.lol + adsbdb routes checked against position)
     │   ├── location.py                # Family phones (OwnTracks): people, places, arrive/leave, "where is X?",

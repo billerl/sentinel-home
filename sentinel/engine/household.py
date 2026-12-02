@@ -204,6 +204,7 @@ class Vehicle:
     owner: str = ""  # "Alex" — what people ask about ("is Alex home?")
     aliases: List[str] = field(default_factory=list)  # other names for the owner/car ("kate")
     kind: str = "car"  # emoji hint: car, suv, pickup, van, motorcycle
+    looks: str = ""  # what it looks like, for the AIs' vote (car_vote.py): "red Toyota Tacoma pickup with a ladder rack"
 
     def words(self) -> List[str]:
         """Lower-case words/phrases that refer to this vehicle in a question."""
@@ -244,6 +245,8 @@ class HouseholdStore:
                 " camera_key TEXT NOT NULL, camera_name TEXT NOT NULL DEFAULT '', box TEXT NOT NULL, night INTEGER NOT NULL,"
                 " embedding BLOB NOT NULL, vehicle_id INTEGER, ignored INTEGER NOT NULL DEFAULT 0)"
             )
+            if "looks" not in {row[1] for row in conn.execute("PRAGMA table_info(vehicles)")}:
+                conn.execute("ALTER TABLE vehicles ADD COLUMN looks TEXT NOT NULL DEFAULT ''")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(sightings)")}
             if "auto" not in columns:  # filed automatically (not by the user)
                 conn.execute("ALTER TABLE sightings ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
@@ -306,8 +309,8 @@ class HouseholdStore:
     def vehicles(self) -> List[Vehicle]:
         with self._connect() as conn:
             rows = conn.execute("SELECT * FROM vehicles ORDER BY id").fetchall()
-        return [Vehicle(r["id"], r["name"], r["owner"], [a for a in r["aliases"].split(",") if a], r["kind"])
-                for r in rows]
+        return [Vehicle(r["id"], r["name"], r["owner"], [a for a in r["aliases"].split(",") if a], r["kind"],
+                        r["looks"] or "") for r in rows]
 
     def vehicle(self, vehicle_id: int) -> Optional[Vehicle]:
         return next((v for v in self.vehicles() if v.id == vehicle_id), None)
@@ -323,6 +326,11 @@ class HouseholdStore:
             conn.execute("UPDATE vehicles SET name = ?, owner = ?, aliases = ?, kind = ? WHERE id = ?",
                          (name, owner, alias_text, kind, vehicle_id))
             return vehicle_id
+
+    def set_looks(self, vehicle_id: int, looks: str) -> None:
+        """What the car looks like, in a few words, for the AIs that vote on whose car a photo shows."""
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE vehicles SET looks = ? WHERE id = ?", ((looks or "").strip()[:200], vehicle_id))
 
     def delete_vehicle(self, vehicle_id: int) -> None:
         with self._lock, self._connect() as conn:
@@ -628,6 +636,7 @@ class Parked:
     doubts: int = 0  # daylight checks in a row whose paint colour says it's another car
     rechecks: int = 0
     ruled_out: set = field(default_factory=set)  # cars daylight showed it isn't
+    voted: set = field(default_factory=set)  # lights (False = day, True = infrared) its photo went to the AIs' vote in
 
 
 class PresenceTracker:
@@ -656,6 +665,7 @@ class PresenceTracker:
         self._lock = threading.Lock()
         self._calls: List[Tuple[Any, tuple]] = []  # callbacks a scan hands on once it lets go of the lock
         self.lights = None  # CameraLights: colours are real while its white light is on
+        self.voter = None  # CarVote: the AIs' second opinion on whose car each parked car is (car_vote.py)
         self._load()
 
     # ---------------------------------------------------------- lifecycle
@@ -822,6 +832,19 @@ class PresenceTracker:
                 sid = self.store.add_sighting(now, key, cam.display_name, frame, p.box, embedding,
                                               clip=self._clip(frame, p.box))
                 self._later(self.on_unknown, cam, p, frame, sid, self.store.scores(embedding, night))
+            if self.voter is not None and p.seen >= ASK_AFTER_SCANS and night not in p.voted and not lit \
+                    and self.store.ready:
+                # Once per light, after ~3 minutes parked: the fingerprints' scores and the photo go to the vote.
+                p.voted.add(night)
+                if embedding is None:
+                    embedding = self._look(frame, p.box)
+                crop = cv2.resize(crop_for_clip(frame, p.box, pad=0.08), (224, 224), interpolation=cv2.INTER_AREA)
+                ok, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                if ok:
+                    self._later(self.voter.submit, {
+                        "ts": now, "camera": cam.display_name, "parking": f"{key}@{int(p.first_seen)}", "night": night,
+                        "jpeg": jpeg.tobytes(), "tracker": p.vehicle_id,
+                        "fingerprint": self.store.scores(embedding, night)})
             if p.confirmed and p.vehicle_id is not None and not p.announced:
                 p.announced = True
                 if self._parked_elsewhere(p):

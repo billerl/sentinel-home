@@ -238,6 +238,7 @@ class Engine:
         self.house = HouseLayout(VIDEO_DIR)  # the House page's 3D drawing and where each device sits on it
         self.remotes.renamed = lambda old, new: self.house.rename_ref("remote", old, new)
         self.presence = None  # PresenceTracker, when object detection + CLIP are available
+        self.car_vote = None  # CarVote: the local AIs' second opinion on whose car is parked (log only for now)
         self.packages = None  # PackageWatch (parcels left at a door camera), likewise
         from sentinel.engine.camera_light import CameraLights
 
@@ -495,6 +496,12 @@ class Engine:
             )
             self.detection_worker.presence = self.presence
             self.presence.lights = self.camera_lights
+            from sentinel.engine.car_vote import CarVote
+
+            self.car_vote = CarVote(self.settings, self.household, VIDEO_DIR)
+            self.car_vote.busy = lambda: self.offline._busy.locked()  # someone's question comes first
+            self.car_vote.start()
+            self.presence.voter = self.car_vote
         if classifier is not None:
             from sentinel.detection.package_check import PackageChecker
             from sentinel.engine.packages import PackageWatch
@@ -590,6 +597,8 @@ class Engine:
             self.detection_worker.stop()
         if self.presence is not None:
             self.presence.stop()
+        if self.car_vote is not None:
+            self.car_vote.stop()
         if self.packages is not None:
             self.packages.stop()  # keeps the porch's quiet picture for the restart
         self.heater.stop()
