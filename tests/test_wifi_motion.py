@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 
 from sentinel.engine import wifi_motion
@@ -196,6 +197,26 @@ class SensorsTest(unittest.TestCase):
         with open(os.path.join(self.dir, wifi_motion.KNOWN_FILE), "w") as f:
             json.dump({"8d24": {"ip": "192.168.1.77", "name": "Wi-Fi sensor 8d24", "host": "h", "fw": "1.0.0"}}, f)
         self.assertEqual(WifiMotion(self.dir)._boards["8d24"].ip, "192.168.1.77")
+
+    def test_forgetting_a_retired_board(self):
+        b = self._board()
+        self.replies["192.168.1.77"] = status(("beb4", "beacon", [[10, 50.0, 40.0]]))
+        self.wm.poll(b, now=NOW)
+        self.wm.rename_board("8d24", "Feather")
+        self.wm.rename("8d24-beb4", "Living room")
+        self.wm.set_ratio("8d24-beb4", 3.0)
+        self.wm.hello(HELLO.replace(b"8d24", b"beb4"), "192.168.1.78")
+        b.last_seen = time.time()
+        self.assertFalse(self.wm.forget_board("8d24")[0])  # still connected: it would come straight back
+        b.last_seen = time.time() - wifi_motion.OFFLINE_AFTER - 1
+        self.assertTrue(self.wm.forget_board("8d24")[0])
+        self.assertFalse(self.wm.forget_board("ffff")[0])
+        view = self.wm.view(now=NOW)
+        self.assertEqual(view["sensors"], [])
+        self.assertEqual([x["id"] for x in view["boards"]], ["beb4"])  # the other end stays
+        again = WifiMotion(self.dir)
+        self.assertNotIn("8d24", again._boards)
+        self.assertEqual((again._names, again._ratios), ({}, {}))
 
     def test_bad_hellos_are_ignored(self):
         self.assertFalse(self.wm.hello(b"not json", "192.168.1.77"))

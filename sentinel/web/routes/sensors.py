@@ -66,7 +66,8 @@ def register(app: Flask, ctx: WebContext) -> None:
 
     @app.route("/api/wifi_motion/board", methods=["POST"])
     def api_wifi_motion_board():
-        """Rename a board ({"id", "name"}) or make its light flash ({"id", "identify": true})."""
+        """Rename a board ({"id", "name"}), make its light flash ({"id", "identify": true}) or forget one that's
+        gone for good ({"id", "forget": true})."""
         err = _config_guard()
         if err:
             return err
@@ -74,6 +75,8 @@ def register(app: Flask, ctx: WebContext) -> None:
         bid = str(body.get("id") or "")[:12]
         if body.get("identify") is True:
             return _result(*engine.wifi_motion.identify(bid))
+        if body.get("forget") is True:
+            return _result(*engine.wifi_motion.forget_board(bid))
         return _result(*engine.wifi_motion.rename_board(bid, str(body.get("name") or "")[:60]))
 
     @app.route("/api/wifi_motion/adjust", methods=["POST"])

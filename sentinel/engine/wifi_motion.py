@@ -706,6 +706,28 @@ class WifiMotion:
             self._save()
         return True, "renamed"
 
+    def forget_board(self, bid: str) -> Tuple[bool, str]:
+        """Drop a board that's gone for good (unplugged, retired): it, every path to it, and their names and
+        movement lines. One still switched on says hello within 30 s and comes straight back, so only a board
+        that isn't connected can be forgotten. History already logged stays."""
+        now = time.time()
+        with self._lock:
+            board = self._boards.get(bid)
+            if board is None:
+                return False, "That board isn't known."
+            if now - board.last_seen < OFFLINE_AFTER:
+                return False, "That board is still connected: unplug it first, or it comes straight back."
+            del self._boards[bid]
+            for lid in [lid for lid, line in self._lines.items() if line.board.id == bid or line.link == bid]:
+                del self._lines[lid]
+            gone = lambda key: bid in key.split("-")  # noqa: E731  (a line or path id with this board at one end)
+            self._names = {k: v for k, v in self._names.items() if not gone(k)}
+            self._ratios = {k: v for k, v in self._ratios.items() if not gone(k)}
+            self._open = {k: v for k, v in self._open.items() if not gone(k)}
+            self._save()
+        app_logger.log("info", "wifi_sensor_forgotten", sensor=bid, component="wifi_motion", action="forget")
+        return True, "forgotten"
+
     def identify(self, bid: str) -> Tuple[bool, str]:
         """Ask a board to flash its light for 20 s (which one is which?)."""
         with self._lock:

@@ -79,7 +79,8 @@
     <div id="list"></div>
     <h2>Boards</h2>
     <p class="intro">Name each board after what it is or where it sits; the lines above are named after the two
-      boards at their ends until you rename them. <b>Flash light</b> makes a board blink white for 20 seconds.</p>
+      boards at their ends until you rename them. <b>Flash light</b> makes a board blink white for 20 seconds.
+      <b>Forget</b> (shown for boards that aren't connected) removes a board you've retired.</p>
     <div id="boards"></div>
   </main>
 
@@ -240,6 +241,8 @@
       return '<div class="board"><div class="bname">' + esc(b.name) + '<small>' + esc(info) + '</small></div>' +
         '<button class="ghost" type="button" onclick="flashBoard(\'' + esc(b.id) + '\')">Flash light</button>' +
         '<button class="ghost" type="button" onclick="startBoardRename(\'' + esc(b.id) + '\')">Rename</button>' +
+        (b.online ? '' : '<button class="ghost" type="button" onclick="forgetBoard(\'' + esc(b.id) + '\', \'' +
+          esc(b.name) + '\')">Forget</button>') +
         (renamingBoard === b.id ? '<div class="rename"><input id="brn" maxlength="30" value="' + esc(b.named ? b.name : "") + '">' +
           '<button type="button" onclick="saveBoardRename(\'' + esc(b.id) + '\')">Save</button>' +
           '<button class="ghost" type="button" onclick="renamingBoard=null;load()">Cancel</button></div>' : '') +
@@ -261,6 +264,12 @@
     }
 
     function flashBoard(id) { postBoard({ id: id, identify: true }); }
+
+    async function forgetBoard(id, name) {
+      if (!confirm("Forget " + name + "? Its paths and their settings go, and any routine using them stops " +
+                   "reacting to them. Movement already logged stays. If it's ever plugged in again, it comes back as new.")) return;
+      if (await postBoard({ id: id, forget: true })) load();
+    }
 
     function startBoardRename(id) {
       renamingBoard = id;

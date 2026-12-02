@@ -170,7 +170,9 @@ def _action(labels: Dict[str, str]) -> Callable[[Dict[str, Any], Dict[str, Any]]
 
 
 def _board(args: Dict[str, Any], body: Dict[str, Any]) -> Optional[str]:
-    return None if body.get("identify") is True else "Renamed a sensor board"
+    if body.get("identify") is True:
+        return None
+    return "Forgot a sensor board" if body.get("forget") is True else "Renamed a sensor board"
 
 
 # endpoint -> label, or a function(view_args, body) giving the label (None = not a change worth a line)
