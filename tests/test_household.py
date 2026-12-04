@@ -853,6 +853,77 @@ class TestAskWhoseCar(unittest.TestCase):
         self.assertEqual(self.toasts[-1], "")
 
 
+class TestVoteNamesBeforeAsking(TestAskWhoseCar):
+    """By daylight the AIs' vote gets the first say; the family is asked only when it isn't sure."""
+
+    def setUp(self):
+        super().setUp()
+        self.jobs = []
+        self.engine.presence.voter = types.SimpleNamespace(names=lambda: True,
+                                                           submit=lambda job: (self.jobs.append(job), True)[1])
+
+    def naming_job(self):
+        jobs = [j for j in self.jobs if j.get("on_result")]
+        self.assertEqual(len(jobs), 1)
+        return jobs[0]
+
+    def test_vote_names_it_and_nobody_is_asked(self):
+        self.park_stranger()
+        self.assertEqual(self.sent, [])  # waiting for the vote
+        job = self.naming_job()
+        self.assertFalse(job["night"])
+        job["on_result"](self.fusion)
+        self.scan([self.BOX])
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.changes, [("arrived", "Elizabeth's Fusion")])
+        parked = self.engine.presence.present()["192.168.0.9"][0]
+        self.assertTrue(parked.unchecked)  # still a guess: daylight colour checks can drop it
+        self.scan([self.BOX])
+        self.assertEqual(len([j for j in self.jobs if j.get("on_result")]), 1)  # one naming vote per parking
+
+    def test_not_sure_or_none_of_ours_asks(self):
+        for outcome in (None, 0):
+            self.engine.presence.parked.clear()
+            self.sent.clear(); self.jobs.clear()
+            self.park_stranger()
+            self.naming_job()["on_result"](outcome)
+            self.scan([self.BOX])
+            self.assertEqual(len(self.sent), 1)
+            self.assertIn("Whose car is this?", self.sent[0][1])
+
+    def test_a_car_already_parked_elsewhere_isnt_taken(self):
+        self.park_stranger()
+        other = types.SimpleNamespace(vehicle_id=self.fusion, confirmed=True, missed=0)
+        self.engine.presence.parked["other-cam"] = [other]
+        self.naming_job()["on_result"](self.fusion)
+        self.scan([self.BOX])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_no_answer_in_time_asks(self):
+        self.park_stranger()
+        self.naming_job()
+        for _ in range(16):
+            self.scan([self.BOX])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_switched_off_or_full_asks_straight_away(self):
+        self.engine.presence.voter = types.SimpleNamespace(names=lambda: False, submit=lambda job: True)
+        self.park_stranger()
+        self.assertEqual(len(self.sent), 1)
+        self.engine.presence.parked.clear()
+        self.sent.clear()
+        self.engine.presence.voter = types.SimpleNamespace(names=lambda: True, submit=lambda job: False)
+        self.park_stranger()
+        self.scan([self.BOX])
+        self.assertEqual(len(self.sent), 1)
+
+    test_asks_once_with_likeliest_first = None
+    test_answer_names_it_and_records_the_arrival = None
+    test_not_ours_stops_questions_and_hides_it = None
+    test_limits = None
+    test_stale_or_foreign_buttons = None
+
+
 class TestAskSkipsCutOffCars(TestAskWhoseCar):
     BOX = (0, 100, 200, 150)  # touching the left edge of the picture
 
@@ -910,6 +981,41 @@ class TestWrongCarButton(TestAskWhoseCar):
         self.engine.handle_button("111", 42, data + ":x", "cb2")
         self.assertIn("not one of ours", self.edits[-1][2])
         self.assertEqual(len(self.engine.household.ignored_embeddings()), 1)  # a "not ours" reference now
+
+    def test_unnamed_alert_put_right_when_the_car_parks(self):
+        rows = [[("🎬 Video", "vid:5")] + self.alert()[0]]
+        sent = self.engine.cars.on_alert_sent(rows)
+        sent("111", 77)
+        pipeline = types.SimpleNamespace(host="192.168.0.9", display_name="Garage")
+        fusion = self.engine.household.vehicle(self.fusion)
+        self.engine.cars.on_change("arrived", pipeline, fusion, time.time() + 90, None)
+        self.assertEqual(self.edits[-1][:2], ("111", 77))
+        self.assertIn("That was Elizabeth's Fusion", self.edits[-1][2])
+        self.assertEqual(self.buttons[-1], [[("🎬 Video", "vid:5"), ("✏️ Wrong car?", rows[0][1][1])]])
+        filed = [s for s in self.engine.household.sightings(labelled=True) if s["ts"] > 0]
+        self.assertEqual([(s["vehicle_id"], s["auto"]) for s in filed], [(self.fusion, 1)])  # its photo: a reference
+        # "Wrong car?" afterwards moves that same photo, it doesn't add another
+        self.engine.handle_button("111", 77, rows[0][1][1], "cb1")
+        self.engine.handle_button("111", 77, self.buttons[-1][0][0][1], "cb2")  # the Sierra
+        filed = [s for s in self.engine.household.sightings(labelled=True) if s["ts"] > 0]
+        self.assertEqual([(s["vehicle_id"], s["auto"]) for s in filed], [(self.sierra, 0)])
+
+    def test_alert_left_alone_when_unsure(self):
+        pipeline = types.SimpleNamespace(host="192.168.0.9", display_name="Garage")
+        fusion = self.engine.household.vehicle(self.fusion)
+        self.engine.cars.on_alert_sent(self.alert())("111", 77)
+        self.engine.cars.on_change("arrived", pipeline, fusion, time.time() + 20 * 60, None)  # long after
+        self.engine.cars.on_alert_sent(self.alert())("111", 78)  # two unnamed cars about then
+        self.engine.cars.on_change("arrived", pipeline, fusion, time.time() + 60, None)
+        self.engine.cars.on_change("arrived", types.SimpleNamespace(host="other", display_name="Yard"), fusion,
+                                   time.time(), None)  # another camera
+        self.assertEqual(self.edits, [])
+        self.clf.next = unit(96, SIERRA, 0.004)  # the photo looks like another of the family's cars
+        self.engine.cars._fixes.clear()
+        self.engine.cars.on_alert_sent(self.alert())("111", 79)
+        self.engine.cars.on_change("left", pipeline, fusion, time.time() - 30, None)
+        self.assertIn("That was Elizabeth's Fusion", self.edits[-1][2])  # the alert is put right ...
+        self.assertEqual([s for s in self.engine.household.sightings(labelled=True) if s["ts"] > 0], [])  # ... unfiled
 
     def test_no_button_without_family_cars_or_for_bicycles(self):
         from sentinel.engine.objects import ObjectEvent, Track

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import types
 import unittest
 
@@ -120,6 +121,27 @@ class TestCarVote(unittest.TestCase):
         for _ in range(cv.QUEUE_MAX):
             self.assertTrue(voter.submit(dict(self.job)))
         self.assertFalse(voter.submit(dict(self.job)))
+
+    def test_a_car_waiting_to_be_named_goes_first_and_hears_back(self):
+        self.assertTrue(CarVote({}, self.store, self.dir).names())
+        self.assertFalse(CarVote({"car_vote_names": False}, self.store, self.dir).names())
+        self.assertFalse(CarVote({"car_vote_enabled": False}, self.store, self.dir).names())
+        voter, _ = self.voter({"qwen3.5:4b": "B", "gemma3:4b": "B"})
+        heard = []
+        voter.submit({**self.job, "fingerprint": {self.sierra: 0.8}})
+        voter.submit({**self.job, "fingerprint": {self.sierra: 0.8}, "on_result": heard.append})
+        self.assertIn("on_result", voter._queue[0])  # ahead of the photo that's only logged
+        voter.start()
+        try:
+            for _ in range(100):
+                if heard:
+                    break
+                time.sleep(0.05)
+        finally:
+            voter.stop()
+        self.assertEqual(heard, [self.fusion])
+        voter.answer({"on_result": heard.append}, None)  # not sure (or the AIs weren't there)
+        self.assertEqual(heard, [self.fusion, None])
 
     def test_looks_survive_a_reopen_and_are_trimmed(self):
         again = HouseholdStore(self.dir)

@@ -121,17 +121,24 @@ Use this file as continuity across chats. At the **start** of a new session, ask
     car" rule). `HouseholdStore.use_fingerprint` redoes saved photos made with the other model from their crops
     at startup (engine thread `_use_car_fingerprints`; `ready` False meanwhile, so nothing is named); the
     `clip` column keeps CLIP's embedding for the body type used in suggestion groups.
-    Car vote (`sentinel/engine/car_vote.py`, LOG ONLY so far): once per light per parking, ~3 min after a car
+    Car vote (`sentinel/engine/car_vote.py`): once per light per parking, ~3 min after a car
     parks, the tracker hands the 224 px crop + the fingerprints' scores to `CarVote` (`PresenceTracker.voter`).
     A background thread asks the offline helper's Ollama: Qwen 3.5 4B picks the family car from each car's
     `looks` text (vehicles.looks, e.g. "red pickup with a ladder rack"; cars without one aren't offered);
     only when it disagrees with the fingerprints' best guess is Gemma 3 4B asked (~1 min a photo here); 2 of 3
     wins, all different = not sure. Results go to `recorded_videos/car_votes.jsonl` + `.car_votes/` photos
-    (14 days) and a `car_vote` log line; nothing is renamed yet. Skips quietly without Ollama or the models;
+    (14 days) and a `car_vote` log line. Skips quietly without Ollama or the models;
     waits while the offline helper answers someone; keep_alive 30 s so llama-server memory doesn't grow over
     many photos (it hit the service's 10 GB cap after ~25 in a row). Settings: `car_vote_enabled`,
     `car_vote_models`. Measured on 51 labelled family photos: fingerprints 39 right; vote 44 right, 2 wrong,
     5 not sure (night infrared is the weak spot: no paint colour).
+    Since 2026-12-04 it NAMES unknown cars by daylight (family asked; `car_vote_names`, default on): when an
+    unnamed parked car is due a "whose car?" question (daylight, not white-light-lit), `PresenceTracker._vote_first`
+    submits a naming job (`on_result` callback, front of the queue, fingerprint scores without cars parked
+    elsewhere) and holds the question up to VOTE_WAIT_S (15 min). A family car that isn't parked elsewhere is
+    taken as an `unchecked` guess (daylight colour rechecks can still drop it; night photos aren't filed under
+    it); not sure / none of ours / no answer = ask as before. Log `car_named_by_vote`. Checked against the
+    tracker's names (2026-12-04): day 12 right, 1 wrong (lamp-lit), night 4 wrong of 9, hence daylight only.
   - Live page on phones (≤760 px wide, or a short touch screen in landscape): page scrolls, cameras stack
     (two across in landscape), and "Live / Events" tabs at the bottom; Events adds a tap-friendly clip
     list (newest first) under the timeline bars. Desktop layout is unchanged.
@@ -375,6 +382,12 @@ Use this file as continuity across chats. At the **start** of a new session, ask
       without it, a car the detector misses at night "left" 3 minutes after a restart (2026-11-07).
     - Telegram car alerts carry "✏️ Wrong car?" / "🚗 Whose car is this?" (`fx:` buttons): pick a family car
       or "Not ours"; the photo is filed as a user label and a still-parked spot takes the new identity.
+    - Unnamed car alerts are put right by themselves (`Cars._settle_alert`, from `on_change`): a family car
+      first seen parked up to 5 min after (or last seen up to 5 min before) an unnamed car alert on the same
+      camera, with exactly one such alert, edits it ("✓ That was X", button -> "✏️ Wrong car?", via the message
+      ids `trigger_photo_alert(on_sent=)` reports). Its photo (often side-on, driving in: parked references are
+      top-down) is filed as an auto reference when the fingerprints also rank that car first (cap 200 a light);
+      a later "Wrong car?" moves that same photo. Log `car_alert_named`.
   - VLM evaluation (2026-10-25): Tencent WeVisOne-VL-2B on this CPU took 3.5–6.5 min per image (good
     answers). Not usable without an NVIDIA GPU; YOLOX-tiny + CLIP stays.
 - **Alerts:**

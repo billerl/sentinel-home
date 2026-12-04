@@ -678,7 +678,8 @@ class Engine:
             if not self.telegram.include_video:  # the clip only when asked for (one message per sighting)
                 row = [("🎬 Video", f"vid:{self._offer_video(pipeline.host, event.timestamp, event.description)}")]
                 buttons = [row + (buttons[0] if buttons else [])] + (buttons[1:] if buttons else [])
-            self.telegram.trigger_photo_alert(event.description, jpeg, buttons)
+            self.telegram.trigger_photo_alert(event.description, jpeg, buttons,
+                                              on_sent=self.cars.on_alert_sent(buttons))
             self._clip_for_alert[pipeline.host] = (event.timestamp, event.description)
 
     ALERT_VIDEO_WAIT_S = 10 * 60  # a clip finishing this long after a photo alert is still that alert's video

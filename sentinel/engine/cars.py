@@ -24,6 +24,12 @@ class Cars:
     VEHICLE_KINDS = ("car", "sedan", "suv", "pickup", "van", "minivan", "motorcycle", "tractor")
     CAR_FIX_KEEP = 40  # newest alerts that can still be corrected (each holds a camera frame)
     CAR_FIX_HOURS = 24
+    # An alert about a car we couldn't name (often seen side-on, driving in) and a family car parking or driving off
+    # on that camera this close in time: it was that car (2026-12-04: "An SUV is driving past" at 12:41, the Edge
+    # recognised parked a few minutes later). The alert is put right, and its photo kept as that car's reference.
+    SETTLE_BEFORE_S = 5 * 60  # alert up to this long before the car was first seen parked ...
+    SETTLE_AFTER_S = 5 * 60  # ... or after it was last seen parked (driving off)
+    SETTLE_REFS_MAX = 200  # per car and light: stop adding alert photos past this many references
 
     def __init__(self, settings: Dict[str, Any], household, telegram, recording_store,
                  presence: Callable[[], Any], cameras: Callable[[], Dict[str, Any]],
@@ -53,11 +59,65 @@ class Cars:
             return None
         fix_id = next(self._fix_ids)
         self._fixes[fix_id] = {"camera": pipeline, "frame": frame, "box": tuple(box), "caption": event.description,
-                               "ts": event.timestamp, "named": track.known_vehicle.id if track.known_vehicle else None}
+                               "ts": event.timestamp, "named": track.known_vehicle.id if track.known_vehicle else None,
+                               "messages": [], "rows": [], "sid": None}
         cutoff = time.time() - self.CAR_FIX_HOURS * 3600
         for old in sorted(self._fixes)[:-self.CAR_FIX_KEEP] + [k for k, v in self._fixes.items() if v["ts"] < cutoff]:
             self._fixes.pop(old, None)
         return [[("✏️ Wrong car?" if track.known_vehicle else "🚗 Whose car is this?", f"fx:{fix_id}")]]
+
+    def on_alert_sent(self, rows: Optional[List[List[Tuple[str, str]]]]) -> Optional[Callable[[str, int], None]]:
+        """For a car alert with a "Wrong car?" button: remember where it was sent (all its buttons too), so it can
+        be put right once we know whose car it was."""
+        fix_id = next((int(data[3:]) for row in rows or [] for _, data in row if re.fullmatch(r"fx:\d+", data)), None)
+        fix = self._fixes.get(fix_id) if fix_id is not None else None
+        if fix is None:
+            return None
+        fix["rows"] = rows
+        return lambda chat_id, message_id: fix["messages"].append((chat_id, message_id))
+
+    def _settle_alert(self, pipeline, vehicle, kind: str, ts: float) -> None:
+        """A family car parked ('arrived', ``ts`` = first seen there) or drove off ('left', ``ts`` = last seen):
+        an unnamed car alert from that camera just before (or after) it was that car."""
+        from sentinel.engine.household import sentence_case
+
+        lo, hi = (ts - self.SETTLE_BEFORE_S, ts + 60) if kind == "arrived" else (ts - 60, ts + self.SETTLE_AFTER_S)
+        found = [(fid, f) for fid, f in self._fixes.items()
+                 if f["named"] is None and getattr(f["camera"], "host", None) == pipeline.host and lo <= f["ts"] <= hi]
+        if len(found) != 1:
+            return  # none, or more than one unnamed car about then: can't tell which it was
+        fix_id, fix = found[0]
+        fix["named"] = vehicle.id
+        filed = self._file_alert_photo(fix, vehicle)
+        note = f"✓ That was {sentence_case(vehicle.name)}."
+        rows = [[b for b in row if not b[1].startswith("fx:")] for row in fix["rows"]]
+        rows = [row for row in rows if row] or [[]]
+        rows[0].append(("✏️ Wrong car?", f"fx:{fix_id}"))
+        for chat_id, message_id in fix["messages"]:
+            self.telegram.edit_caption(chat_id, message_id, f"{fix['caption']}\n{note}")
+            self.telegram.edit_buttons(chat_id, message_id, rows)
+        app_logger.log("info", "car_alert_named", vehicle=vehicle.name, kind=kind, filed=filed,
+                       camera_display=pipeline.display_name, component="engine", action="settle_alert")
+
+    def _file_alert_photo(self, fix: Dict[str, Any], vehicle) -> bool:
+        """Keep the alert's photo (another angle: side-on, moving) as one of the car's references, if the
+        fingerprints, too, find it most like that car of all the family's."""
+        classifier = self._classifier()
+        if classifier is None or not self.household.ready:
+            return False
+        from sentinel.detection.vehicle_type import crop_for_clip, is_greyscale
+
+        pipeline, frame, box = fix["camera"], fix["frame"], fix["box"]
+        if self.household.ref_count(vehicle.id, is_greyscale(frame)) >= self.SETTLE_REFS_MAX:
+            return False
+        embedding = classifier.embed(crop_for_clip(frame, box))
+        look = self.household.look(frame, box, embedding)
+        scores = self.household.scores(look, is_greyscale(frame))
+        if not scores or max(scores, key=scores.get) != vehicle.id:
+            return False
+        fix["sid"] = self.household.add_sighting(fix["ts"], pipeline.host, pipeline.display_name, frame, box, look,
+                                                 vehicle_id=vehicle.id, auto=True, clip=embedding)
+        return True
 
     def _fix_car(self, chat_id: str, message_id: int, fix_id: int, choice: Optional[str], callback_id: str) -> None:
         """Taps on "Wrong car?": show the family's cars, then file the photo under the one chosen."""
@@ -93,9 +153,11 @@ class Cars:
 
         self._fixes.pop(fix_id, None)
         pipeline, frame, box = fix["camera"], fix["frame"], fix["box"]
-        embedding = classifier.embed(crop_for_clip(frame, box))
-        sid = self.household.add_sighting(fix["ts"], pipeline.host, pipeline.display_name, frame, box,
-                                          self.household.look(frame, box, embedding), clip=embedding)
+        sid = fix.get("sid")  # already kept under the car it was put right to: refile it
+        if sid is None:
+            embedding = classifier.embed(crop_for_clip(frame, box))
+            sid = self.household.add_sighting(fix["ts"], pipeline.host, pipeline.display_name, frame, box,
+                                              self.household.look(frame, box, embedding), clip=embedding)
         self.household.assign([sid], vehicle.id if vehicle else None, ignore=vehicle is None)
         presence = self._presence()
         if presence is not None:  # still parked here? then that parking is this car from now on
@@ -145,6 +207,11 @@ class Cars:
         app_logger.log("info", "household_" + kind, vehicle=vehicle.name, camera_display=pipeline.display_name,
                        component="engine", action="presence")
         self._on_car("arrive" if kind == "arrived" else "leave", vehicle.id)
+        try:
+            self._settle_alert(pipeline, vehicle, kind, ts)
+        except Exception as e:  # (a Telegram hiccup mustn't lose the arrival)
+            app_logger.log("error", "car_alert_settle_failed", error_message=str(e)[:200], component="engine",
+                           action="settle_alert")
 
     def on_renamed(self, pipeline, parked, old, new) -> None:
         """Daylight showed that a car named in the dark is another one: put its "got home" right (or remove it

@@ -324,9 +324,11 @@ class TelegramNotifier:
         })
 
     def trigger_photo_alert(self, caption: str, jpeg: bytes,
-                            buttons: Optional[List[List[Tuple[str, str]]]] = None) -> bool:
+                            buttons: Optional[List[List[Tuple[str, str]]]] = None,
+                            on_sent: Optional[Callable[[str, int], None]] = None) -> bool:
         """Send a snapshot with a caption (and optional inline buttons) to every unpaused chat
-        (async). The caller applies its own cooldown; the global text-alert cooldown is not used."""
+        (async). The caller applies its own cooldown; the global text-alert cooldown is not used.
+        ``on_sent(chat id, message id)`` for each message with buttons, so it can be edited later."""
         if not self.enabled or not self.is_configured():
             return False
 
@@ -335,7 +337,10 @@ class TelegramNotifier:
             for chat_id in self.chat_ids:
                 if self.is_paused(chat_id, now_ts):
                     continue
-                if buttons and self.send_photo_with_buttons(chat_id, jpeg, caption, buttons):
+                message_id = self.send_photo_with_buttons(chat_id, jpeg, caption, buttons) if buttons else None
+                if message_id:
+                    if on_sent is not None:
+                        on_sent(chat_id, message_id)
                     continue
                 if not self._send_photo_to_chat(chat_id, jpeg, caption):
                     self._send_message_to_chat(chat_id, caption)

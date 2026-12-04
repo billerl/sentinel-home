@@ -108,6 +108,10 @@ BARS = {
 MIN_DAYS = 2  # only cars seen on this many different days are suggested (skips visitors, deliveries)
 
 ASK_AFTER_SCANS = 3  # parked and still unknown after ~3 minutes: worth asking whose it is
+# Before asking, the AIs' vote (car_vote.py) may name it, by daylight only: compared with the tracker's own names
+# 2026-12-04 it was right 12 times, wrong once (a lamp-lit evening photo) by day, but wrong 4 of 9 in infrared.
+# The question waits this long for the vote (it takes ~20 s to 2 min; longer while the offline helper is busy).
+VOTE_WAIT_S = 15 * 60
 
 SCAN_INTERVAL = 60.0
 CONFIRM_SCANS = 2  # seen this many scans in a row = parked
@@ -637,6 +641,8 @@ class Parked:
     rechecks: int = 0
     ruled_out: set = field(default_factory=set)  # cars daylight showed it isn't
     voted: set = field(default_factory=set)  # lights (False = day, True = infrared) its photo went to the AIs' vote in
+    vote_tried: bool = False  # the AIs were asked to name it before we ask the family ...
+    vote_wait: float = 0.0  # ... and since when we've been waiting for their answer (0 = not waiting)
 
 
 class PresenceTracker:
@@ -827,7 +833,8 @@ class PresenceTracker:
                 p.confirmed = True
             if (self.on_unknown is not None and p.vehicle_id is None and not p.ignored and not p.asked
                     and not night and p.seen >= ASK_AFTER_SCANS and embedding is not None
-                    and p.box[0] > 2 and p.box[0] + p.box[2] < frame.shape[1] - 2):  # whole car in view
+                    and p.box[0] > 2 and p.box[0] + p.box[2] < frame.shape[1] - 2  # whole car in view
+                    and not self._vote_first(cam, p, frame, embedding, daylight, now)):
                 p.asked = True
                 sid = self.store.add_sighting(now, key, cam.display_name, frame, p.box, embedding,
                                               clip=self._clip(frame, p.box))
@@ -838,13 +845,9 @@ class PresenceTracker:
                 p.voted.add(night)
                 if embedding is None:
                     embedding = self._look(frame, p.box)
-                crop = cv2.resize(crop_for_clip(frame, p.box, pad=0.08), (224, 224), interpolation=cv2.INTER_AREA)
-                ok, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
-                if ok:
-                    self._later(self.voter.submit, {
-                        "ts": now, "camera": cam.display_name, "parking": f"{key}@{int(p.first_seen)}", "night": night,
-                        "jpeg": jpeg.tobytes(), "tracker": p.vehicle_id,
-                        "fingerprint": self.store.scores(embedding, night)})
+                job = self._vote_job(cam, p, frame, embedding, night, now)
+                if job is not None:
+                    self._later(self.voter.submit, job)
             if p.confirmed and p.vehicle_id is not None and not p.announced:
                 p.announced = True
                 if self._parked_elsewhere(p):
@@ -853,6 +856,58 @@ class PresenceTracker:
                 if vehicle is not None:
                     ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
                     self._later(self.on_change, "arrived", cam, vehicle, p.first_seen, jpeg.tobytes() if ok else None)
+
+    def _vote_job(self, cam, p: "Parked", frame: np.ndarray, embedding: np.ndarray, night: bool, now: float,
+                  exclude: Iterable[int] = ()) -> Optional[Dict[str, Any]]:
+        """The photo (a 224 px crop) and the fingerprints' scores for the AIs' vote."""
+        crop = cv2.resize(crop_for_clip(frame, p.box, pad=0.08), (224, 224), interpolation=cv2.INTER_AREA)
+        ok, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        if not ok:
+            return None
+        return {"ts": now, "camera": cam.display_name, "parking": f"{cam.host}@{int(p.first_seen)}", "night": night,
+                "jpeg": jpeg.tobytes(), "tracker": p.vehicle_id, "fingerprint": self.store.scores(embedding, night, exclude)}
+
+    def _vote_first(self, cam, p: "Parked", frame: np.ndarray, embedding: np.ndarray, daylight: bool,
+                    now: float) -> bool:
+        """An unknown car is about to be asked about: True while the AIs' vote gets the first say (by daylight, once
+        per parking, until it answers or VOTE_WAIT_S runs out). If it names a family car, nobody is asked."""
+        if p.vote_wait:
+            if now - p.vote_wait < VOTE_WAIT_S:
+                return True
+            p.vote_wait = 0.0  # no answer in time: ask the family after all
+            return False
+        names = getattr(self.voter, "names", None)
+        if p.vote_tried or not daylight or names is None or not names():
+            return False
+        job = self._vote_job(cam, p, frame, embedding, False, now, exclude=self._home_except(p) | p.ruled_out)
+        if job is None:
+            return False
+        p.vote_tried, p.vote_wait = True, now
+        p.voted.add(False)  # this is its daytime vote
+        job["on_result"] = lambda result: self._voted(cam, p, result)
+        self._later(self._submit_naming, p, job)
+        return True
+
+    def _submit_naming(self, p: "Parked", job: Dict[str, Any]) -> None:
+        if not self.voter.submit(job):  # switched off or a pile-up: ask the family on the next scan
+            with self._lock:
+                p.vote_wait = 0.0
+
+    def _voted(self, cam, p: "Parked", result: Optional[int]) -> None:
+        """The AIs' answer for a car waiting to be asked about (on the vote's thread). A family car that isn't parked
+        elsewhere names it; anything else (not sure, none of ours) leaves the question to the family."""
+        from sentinel.logging_utils import app_logger
+
+        with self._lock:
+            p.vote_wait = 0.0
+            if (not result or p.vehicle_id is not None or p.ignored or p.asked
+                    or not any(p is o for o in self.parked.get(cam.host, []))
+                    or result in self._home_except(p) | p.ruled_out or self.store.vehicle(result) is None):
+                return
+            # Still a guess: by daylight its paint colour is checked every scan and a doubtful name is dropped
+            p.vehicle_id, p.unchecked, p.candidate, p.candidate_hits = result, True, None, 0
+        app_logger.log("info", "car_named_by_vote", vehicle=result, camera_display=cam.display_name,
+                       component="household", action="vote")
 
     def _look(self, frame: np.ndarray, box) -> np.ndarray:
         """A parked car's fingerprint (CLIP's embedding when no fingerprint model is in use)."""

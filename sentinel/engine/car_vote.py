@@ -12,10 +12,14 @@ look at the same photo the fingerprints did, and the three vote.
 Measured 2026-12-01 on 51 of the family's labelled photos (each against photos from other days): fingerprints
 alone 39 right; this vote 44 right, 2 wrong, 5 not sure. Night photos are the weak spot (no paint colour).
 
-For now it only writes down what it thinks (``car_votes.jsonl`` + the photo, and a ``car_vote`` log line), so it
-can be compared with the names the tracker gives before it is allowed to change any. Each parked car is voted on
-once per light (day / infrared). It runs one photo at a time at low priority, and skips quietly when Ollama or the
-models aren't there.
+It writes down what it thinks (``car_votes.jsonl`` + the photo, and a ``car_vote`` log line), so it can be compared
+with the names the tracker gives. Each parked car is voted on once per light (day / infrared). It runs one photo at
+a time at low priority, and skips quietly when Ollama or the models aren't there.
+
+Since 2026-12-04 (the family asked) it may also name a car: before asking "whose car is this?" about a car parked
+in daylight, the tracker waits for its vote, and a family car that two of the three name is taken without asking
+(``names``, setting ``car_vote_names``). Compared with the tracker's names it was right 12 times and wrong once by
+day, but wrong 4 times in 9 in infrared, so night photos never name a car.
 """
 
 import base64
@@ -93,6 +97,10 @@ class CarVote:
     def enabled(self) -> bool:
         return bool(self.settings.get("car_vote_enabled", True))
 
+    def names(self) -> bool:
+        """May its vote name an unknown parked car (instead of asking the family)?"""
+        return self.enabled() and bool(self.settings.get("car_vote_names", True))
+
     def models(self) -> Tuple[str, str]:
         chosen = list(self.settings.get("car_vote_models") or MODELS)
         return (chosen + list(MODELS))[0], (chosen + list(MODELS))[1]
@@ -132,13 +140,17 @@ class CarVote:
 
     def submit(self, job: Dict[str, Any]) -> bool:
         """Queue a photo for a vote (from the tracker, outside its lock). ``job``: camera, parking, night, jpeg (the
-        224 px crop), tracker (its current name for the car or None), fingerprint {vehicle id: score}."""
+        224 px crop), tracker (its current name for the car or None), fingerprint {vehicle id: score}, and optionally
+        on_result(vehicle id, NONE or None) for a car waiting to be named (it goes to the front of the queue)."""
         if not self.enabled() or not job.get("jpeg"):
             return False
         with self._lock:
             if len(self._queue) >= QUEUE_MAX:
                 return False  # a pile-up (many cars at once): the newest wait for the next light change
-            self._queue.append(job)
+            if job.get("on_result"):
+                self._queue.appendleft(job)  # someone may be asked about it: it goes first
+            else:
+                self._queue.append(job)
         self._wake.set()
         return True
 
@@ -154,12 +166,16 @@ class CarVote:
                     break
                 while self.busy is not None and self.busy() and not self._stop.is_set():
                     self._stop.wait(5)
+                outcome = None
                 try:
                     if self.ready():
-                        self.record(job, self.vote(job))
+                        result = self.vote(job)
+                        outcome = result["result"]
+                        self.record(job, result)
                 except Exception as e:  # (one bad photo mustn't stop the rest)
                     app_logger.log("warning", "car_vote_failed", error_message=str(e)[:200], component="car_vote",
                                    action="vote")
+                self.answer(job, outcome)
             if time.time() - last_prune > 6 * 3600:
                 last_prune = time.time()
                 self.prune()
@@ -199,6 +215,17 @@ class CarVote:
         votes = [print_vote, first["pick"], second["pick"] if second else first["pick"]]
         return {"fingerprint": print_vote, "first": first, "second": second, "result": tally(votes),
                 "cars": {c[0]: c[2] for c in cars}}
+
+    @staticmethod
+    def answer(job: Dict[str, Any], outcome: Optional[int]) -> None:
+        """Tell whoever waits for this vote (the tracker, about to ask the family) what it came to."""
+        callback = job.get("on_result")
+        if callback is not None:
+            try:
+                callback(outcome)
+            except Exception as e:
+                app_logger.log("warning", "car_vote_failed", error_message=str(e)[:200], component="car_vote",
+                               action="answer")
 
     # -------------------------------------------------------------- record
     def record(self, job: Dict[str, Any], result: Dict[str, Any]) -> None:
