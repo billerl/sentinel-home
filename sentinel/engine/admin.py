@@ -76,6 +76,12 @@ def _place(value: Any) -> str:
     return text
 
 
+def _teams(value: Any) -> str:
+    from sentinel.engine.sports import parse_teams
+
+    return ", ".join(parse_teams(value))
+
+
 def available_voices(models_dir: str = "models") -> List[str]:
     piper = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(models_dir, "*.onnx")))
     kokoro = []
@@ -182,6 +188,7 @@ SETTINGS_SCHEMA: Dict[str, Callable[[Any], Any]] = {
     "web.max_fps": _num(1, 20, int),
     "web.show_zones": _bool,
     "weather_location": _place,
+    "sports_teams": _teams,
     "assistant_enabled": _bool,
     "assistant_web_search": _bool,
     "offline_helper_enabled": _bool,

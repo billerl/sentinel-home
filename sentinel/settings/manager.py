@@ -121,6 +121,9 @@ class SettingsManager:
             # Weather tile in the live grid's spare cell: town or ZIP ("" = off).
             "weather_location": "",
             "weather_units": "fahrenheit",
+            # Live football scores on the camera screens while these teams play (ESPN abbreviations, "CLE, GB";
+            # "" = off): sentinel/engine/sports.py.
+            "sports_teams": "",
             # Severe weather warnings (US National Weather Service) for the house: Telegram + the camera screens,
             # and out loud for dangerous ones (sentinel/engine/weather_alerts.py).
             # "📦 A package was left at the Front Door" (sentinel/engine/packages.py); cameras by name, "" = any

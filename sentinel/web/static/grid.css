@@ -457,6 +457,20 @@ button:disabled { opacity: 0.35; cursor: default; }
 #music .mu-vol { color: #7fbf95; font-size: 0.75rem; min-width: 2.5em; text-align: center; }
 
 
+/* ---- Live football scores (sentinel/engine/sports.py): a slim bar above the music bar while a followed team plays ---- */
+#scores {
+  flex: none; display: flex; align-items: center; justify-content: center; gap: 28px; height: 40px; padding: 0 12px;
+  background: #0d1420; border-top: 1px solid #ff8a00; color: #fff; font-size: 1.05rem; white-space: nowrap; overflow: hidden;
+}
+#scores[hidden] { display: none; }
+#scores .sc-game { display: flex; align-items: center; gap: 8px; }
+#scores .sc-team { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+#scores .sc-chip { width: 10px; height: 22px; border-radius: 2px; background: #888; }
+#scores .sc-score { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 1.4em; text-align: center; }
+#scores .sc-ball { color: #ffb020; font-size: 0.8rem; }
+#scores .sc-detail { color: #9fb3c8; font-size: 0.85rem; }
+#scores .sc-red { color: #ff5a5a; font-size: 0.75rem; font-weight: 700; }
+
 /* ---- Smart plugs and switches: a drawer on the right (desktop), its own tab (phones) ---- */
 #sw-open .sw-count { color: #ffc94d; }
 #sw-open.active .sw-count { color: #000; }
@@ -619,6 +633,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 
 /* ---- Phone layout: page scrolls, cameras stack, timeline gets its own tab ---- */
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  #scores { display: none; }  /* (phones: the TV and computer screens only, for now) */
   body { overflow: auto; height: auto; min-height: 100vh; display: block;
          padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px)); }
   header { position: sticky; top: 0; height: auto; min-height: 40px; flex-wrap: wrap;

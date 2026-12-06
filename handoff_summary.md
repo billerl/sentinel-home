@@ -155,6 +155,11 @@ Use this file as continuity across chats. At the **start** of a new session, ask
     5 quiet minutes or at once when the object detector reports a real subject there (`note_subject`, which
     also starts a recording). Object detection still runs on muted motion (`activity_streak`). Made for a
     spider web swinging in front of the Garage lens in IR (~1500 clips one night).
+  - Score bar (`sentinel/engine/sports.py`, setting `sports_teams` "CLE, GB" = ESPN abbreviations, "" = off,
+    `/api/scores` GUEST): ESPN's public NFL scoreboard JSON (no key), fetched server-side only when a page asks
+    (30 s while a followed game is on or within 30 min of kickoff, else 10 min; failures retried after 2 min);
+    finals stay 30 min. grid.html `#scores` above `#music` (flex: none, layoutGrid re-run on show/hide), polled
+    every 15 s; hidden on phones. Added 2026-12-06 from a voice note (Browns + Packers).
   - Weather tile (`sentinel/engine/weather.py`, settings `weather_location`/`weather_units`, `/api/weather`):
     Open-Meteo, free/no key, server-side, 10-min cache; shown only in a grid cell that would be empty.
     `/api/weather` also carries `inside` (the BroadLink RM4's thermometer via `HeaterControl.inside()`, in the

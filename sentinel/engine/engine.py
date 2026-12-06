@@ -253,6 +253,8 @@ class Engine:
             to_claude=self.note_for_claude,
             use_claude=lambda: str(self.settings.get("printer3d_slicing") or "claude") != "sentinel")
         self.weather = WeatherService(self.settings, os.path.join(VIDEO_DIR, "weather_cache.json"))
+        from sentinel.engine.sports import Scores
+        self.scores = Scores(self.settings)  # live football scores on the camera screens (sports_teams)
         from sentinel.engine.cars import Cars
 
         self.cars = Cars(  # the Vehicles page, "whose car is this?" / "Wrong car?" and the driveway's arrive/leave

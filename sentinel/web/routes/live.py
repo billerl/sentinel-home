@@ -158,6 +158,16 @@ def register(app: Flask, ctx: WebContext) -> None:
         data["inside"] = heater.inside() if heater is not None else None  # the BroadLink's thermometer (RM4 Pro)
         return jsonify(data)
 
+    @app.route("/api/scores")
+    def api_scores():
+        """The followed teams' live football games, for the camera screens' score bar (sentinel/engine/sports.py)."""
+        redir = _require_session()
+        if redir:
+            return jsonify({"error": "unauthorized"}), 401
+        if engine is None:
+            return jsonify({"configured": False, "games": []})
+        return jsonify(engine.scores.current())
+
     @app.route("/api/weather/alerts")
     def api_weather_alerts():
         """Severe weather warnings now (the camera screens' red banner): polled every minute."""

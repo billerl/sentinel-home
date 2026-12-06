@@ -743,6 +743,44 @@ async function music(action, value) {
 }
 
 
+// ---------------- Live football scores (sentinel/engine/sports.py) ----------------
+var scoresTimer = null;
+function scoreTeam(t, ball) {
+  return '<span class="sc-team"><span class="sc-chip" style="background:' + (t.color ? "#" + t.color : "#888") + '"></span>' +
+    esc(t.name) + (ball ? ' <span class="sc-ball" title="Has the ball">🏈</span>' : "") + "</span>";
+}
+function showScores(games) {
+  var bar = document.getElementById("scores");
+  var show = !!(games && games.length);
+  if (bar.hidden === show) {
+    bar.hidden = !show;
+    layoutGrid();  // the cameras get a little less height
+  }
+  if (!show) return;
+  bar.innerHTML = games.map(function(g) {
+    var detail = g.state === "pre" ? new Date(g.start * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : g.detail;
+    return '<span class="sc-game">' + scoreTeam(g.away, g.possession === g.away.abbr) +
+      '<span class="sc-score">' + (g.state === "pre" ? "" : esc(g.away.score)) + "</span>–" +
+      '<span class="sc-score">' + (g.state === "pre" ? "" : esc(g.home.score)) + "</span>" +
+      scoreTeam(g.home, g.possession === g.home.abbr) +
+      (g.redzone && g.state === "in" ? ' <span class="sc-red">RED ZONE</span>' : "") +
+      ' <span class="sc-detail">' + esc(detail) + "</span></span>";
+  }).join("");
+}
+async function pollScores() {
+  clearTimeout(scoresTimer);
+  var next = 5 * 60000;  // no teams set, or no game on: look now and then
+  try {
+    var r = await fetch("/api/scores");
+    if (r.ok) {
+      var data = await r.json();
+      showScores(data.games);
+      if (data.configured) next = 15000;  // (the server keeps the scores: asking it often costs nothing)
+    }
+  } catch (e) {}
+  scoresTimer = setTimeout(pollScores, document.hidden ? Math.max(next, 60000) : next);
+}
+
 // ---------------- Smart plugs and switches ----------------
 var switchList = [], switchTimer = null, switchBusy = {};
 var SW_ICONS = { light: "💡", tree: "🎄", fan: "🌀", water: "💧", plug: "🔌", tv: "📺" };
@@ -1698,6 +1736,7 @@ function closePlayer() {
   loadTimeline(null);
   window.addEventListener("resize", function() { if (tl) applyZoom(false); });
   pollMusic();
+  pollScores();
   pollSwitches();
   if (TV_PAGE && window.Flyby) Flyby.watch();  // TVs: a plane passing over the house flies across the screen
   // Keep today's timeline current.
