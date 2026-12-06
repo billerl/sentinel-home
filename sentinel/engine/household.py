@@ -118,6 +118,10 @@ CONFIRM_SCANS = 2  # seen this many scans in a row = parked
 LEAVE_SCANS = 3  # missing this many scans in a row = left
 LEAVE_SCANS_UNSURE = 8  # ... when its spot can't be compared (only seen in the other light: first dusk, headlights)
 SAME_LOOK = 0.6  # a missed car's spot looking this much like when it was last seen = still there
+# Two parked cars' boxes overlapping this much are one car. 2026-12-06 a pickup had two parkings on one spot (the
+# detector boxes it as "car" and as "truck"; the spare box became a new parking, then "the spot looks unchanged"
+# kept both): the named one made the truck "home already", so the other could never be named, and we asked.
+SAME_CAR_IOU = 0.6
 MIN_BOX_FRACTION = 0.015  # ignore vehicles smaller than this share of the frame (far street)
 # A name that was a guess (any name not given by the family) is checked again by daylight until a photo clearly
 # matches it. 2026-11-03 the grey Fusion pulled in before sunrise (infrared shapes are a near-tie between family
@@ -781,7 +785,10 @@ class PresenceTracker:
             else:
                 p.missed += 1
         for box in unmatched:
+            if any(_iou(box, p.box) > SAME_CAR_IOU for p in parked):
+                continue  # a second box on a car already parked here
             parked.append(Parked(box, now, now, announced=baseline))
+        self._merge_twins(parked)
         self.last_scan[key] = now
 
         for p in list(parked):
@@ -908,6 +915,16 @@ class PresenceTracker:
             p.vehicle_id, p.unchecked, p.candidate, p.candidate_hits = result, True, None, 0
         app_logger.log("info", "car_named_by_vote", vehicle=result, camera_display=cam.display_name,
                        component="household", action="vote")
+
+    @staticmethod
+    def _merge_twins(parked: List["Parked"]) -> None:
+        """One car with two parkings (from before SAME_CAR_IOU was checked): keep the named one, else the older."""
+        for p in list(parked):
+            for o in list(parked):
+                if o is p or p not in parked or o not in parked or _iou(p.box, o.box) <= SAME_CAR_IOU:
+                    continue
+                rank = lambda c: (c.vehicle_id is not None, c.confirmed, -c.first_seen)
+                parked.remove(min(p, o, key=rank))
 
     def _look(self, frame: np.ndarray, box) -> np.ndarray:
         """A parked car's fingerprint (CLIP's embedding when no fingerprint model is in use)."""

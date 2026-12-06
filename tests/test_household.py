@@ -226,6 +226,25 @@ class TestPresence(unittest.TestCase):
         self.assertEqual(self.changes[-1], ("left", "Alex's Sierra", 1240.0))  # last time it was seen
         self.assertIsNone(self.tracker.where_is(self.sierra))
 
+    def test_one_car_boxed_twice_is_one_parking(self):
+        twin = (104, 103, 198, 148)  # the detector's second box on the same pickup ("car" and "truck")
+        self.scan([])
+        for _ in range(3):
+            self.scan([self.BOX, twin])
+        self.assertEqual(len(self.tracker.spots("192.168.0.9")), 1)
+        self.assertEqual([c[:2] for c in self.changes], [("arrived", "Alex's Sierra")])
+
+    def test_twin_parkings_from_before_are_merged(self):
+        from sentinel.engine.household import Parked
+        self.scan([])
+        for _ in range(3):
+            self.scan([self.BOX])
+        named = self.tracker.spots("192.168.0.9")[0]
+        self.tracker.parked["192.168.0.9"].append(Parked((103, 102, 199, 149), self.t, self.t, confirmed=True))
+        self.scan([self.BOX])
+        self.assertEqual(self.tracker.spots("192.168.0.9"), [named])  # the named one stays, silently
+        self.assertEqual([c[0] for c in self.changes], ["arrived"])
+
     def test_a_handler_may_ask_the_tracker_where_cars_are(self):
         # A car routine with "only when nobody's home" asks where the cars are while its arrival is being handed on;
         # under the tracker's own lock that hung the tracker and object detection (bug hunt 2026-11-13)
