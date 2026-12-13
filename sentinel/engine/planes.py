@@ -191,8 +191,13 @@ def _feet(alt: Any) -> str:
 class Planes:
     def __init__(self, home: Callable[[], Optional[Tuple[float, float]]],
                  get_json: Optional[Callable[[str], Any]] = None, clock: Callable[[], float] = time.time,
-                 demo_file: Optional[str] = None) -> None:
+                 demo_file: Optional[str] = None, background: bool = False) -> None:
         self.home = home
+        # background: the TVs' fly-by poll (overhead) answers from the last fetch and refreshes behind the scenes, so a
+        # slow or unreachable flight tracker (8 s timeout) never holds up a web request (2026-12-12: 2 s on average)
+        self.background = background
+        self._refreshing: set = set()
+        self._refresher = ThreadPoolExecutor(1, thread_name_prefix="planes-refresh")
         # Trying the TVs' fly-by out: a JSON list of made-up passes written here is flown across once (for 30 s)
         self.demo_file = demo_file
         self._demo: Optional[Tuple[float, Dict[str, Any]]] = None  # (when, pass): the Planes page's Test fly-by
@@ -246,6 +251,32 @@ class Planes:
             self._positions = {k: v for k, v in self._positions.items() if now - v[0] < 60}  # (phones on the move)
             self._positions[key] = (self._clock(), planes)
         return planes
+
+    def nearby_soon(self, spot: Tuple[float, float], radius: int) -> List[Dict[str, Any]]:
+        """Like nearby(), but never waits for the network: the last fetch (up to 90 s old, else nothing yet) comes back
+        at once and a fresh one is started in the background when the last is older than POSITIONS_FRESH."""
+        key = (round(spot[0], 2), round(spot[1], 2), radius, False)
+        now = self._clock()
+        with self._lock:
+            got = self._positions.get(key)
+            if got and now - got[0] < POSITIONS_FRESH:
+                return got[1]
+            old = got[1] if got and now - got[0] < 90 else []
+            start = key not in self._refreshing
+            if start:
+                self._refreshing.add(key)
+        if start:
+            self._refresher.submit(self._refresh, spot, radius, key)
+        return old
+
+    def _refresh(self, spot: Tuple[float, float], radius: int, key: Tuple) -> None:
+        try:
+            self.nearby(spot, radius=radius)
+        except (OSError, ValueError):
+            pass  # (nearby() already logged planes_unreachable)
+        finally:
+            with self._lock:
+                self._refreshing.discard(key)
 
     @staticmethod
     def _plane(a: Dict[str, Any], home: Tuple[float, float]) -> Optional[Dict[str, Any]]:
@@ -326,7 +357,9 @@ class Planes:
         home = self.home()
         if not home:
             return out
-        for p in self.nearby((float(home[0]), float(home[1])), radius=FLYBY_WATCH_NM):
+        spot = (float(home[0]), float(home[1]))
+        seen = self.nearby_soon(spot, FLYBY_WATCH_NM) if self.background else self.nearby(spot, radius=FLYBY_WATCH_NM)
+        for p in seen:
             if p["alt"] == "ground":
                 continue
             x = (p["lon"] - home[1]) * 60 * math.cos(math.radians(home[0]))  # nm east

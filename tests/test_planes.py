@@ -1,6 +1,7 @@
 import _test_env  # noqa: F401  (keeps tests off the production log)
 
 import unittest
+import time
 
 from sentinel.engine.planes import Planes, pick_leg, plane_map_words, plane_question, route_fits
 
@@ -328,3 +329,34 @@ class TestOverhead(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOverheadBackground(unittest.TestCase):
+    """With background=True the fly-by poll never waits for the flight tracker (it answered in 2-8 s on 2026-12-12)."""
+
+    def test_answers_at_once_and_fills_in_behind_the_scenes(self):
+        import threading
+        gate, fetched = threading.Event(), threading.Event()
+
+        def slow_net(url):
+            gate.wait(5)
+            fetched.set()
+            return {"ac": []}
+
+        planes = Planes(home=lambda: HOME, get_json=slow_net, background=True)
+        started = time.time()
+        self.assertEqual(planes.overhead(), [])  # (nothing known yet, and it didn't wait for the network)
+        self.assertLess(time.time() - started, 1.0)
+        gate.set()
+        self.assertTrue(fetched.wait(5))
+        planes._refresher.shutdown(wait=True)
+        self.assertEqual(planes._refreshing, set())
+
+    def test_unreachable_tracker_is_quietly_empty(self):
+        def down(url):
+            raise OSError("timed out")
+
+        planes = Planes(home=lambda: HOME, get_json=down, background=True)
+        self.assertEqual(planes.overhead(), [])
+        planes._refresher.shutdown(wait=True)
+        self.assertEqual(planes._refreshing, set())
