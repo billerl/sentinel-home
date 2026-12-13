@@ -116,6 +116,9 @@ once the hardware shows up on your network.
 # delivery vans and vehicle types (CLIP ViT-B/32, MIT)
 mkdir -p models/classifier && curl -L -o models/classifier/clip_vit_b32_vision.onnx \
   https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model.onnx
+# optional, much better at sedan / SUV / pickup (CLIP ViT-L/14, MIT; 600 MB, under a second of CPU per vehicle)
+curl -L -o models/classifier/clip_vit_l14_vision.onnx \
+  https://huggingface.co/Xenova/clip-vit-large-patch14/resolve/main/onnx/vision_model_fp16.onnx
 # telling your own cars apart (DINOv2-small, Apache-2.0; without it CLIP is used, less accurately)
 curl -L -o models/classifier/dinov2_small.onnx https://huggingface.co/Xenova/dinov2-small/resolve/main/onnx/model.onnx
 # natural voice (Kokoro, Apache-2.0)

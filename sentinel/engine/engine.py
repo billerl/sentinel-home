@@ -458,9 +458,9 @@ class Engine:
             return
         classifier = None
         if self.settings.get("vehicle_types_enabled", True):
-            from sentinel.detection.vehicle_type import VehicleClassifier
+            from sentinel.detection.vehicle_type import BodyTypeModel, VehicleClassifier
 
-            classifier = VehicleClassifier(device=device)
+            classifier = VehicleClassifier(device=device, body=BodyTypeModel())
             if not classifier.available:
                 app_logger.log("warning", "vehicle_classifier_unavailable", error_message=classifier.error,
                                component="engine", action="init_objects")

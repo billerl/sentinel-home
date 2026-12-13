@@ -413,21 +413,23 @@ class CameraPipeline:
     HD_MIN_INTERVAL = 2.0  # seconds between HD grabs per camera (each costs ~0.6 CPU-seconds)
 
     def _check_in_hd_later(self, classifier, track, confirmed, ts: float, first: bool) -> bool:
-        """Queue a type check on the HD frame for a far vehicle; False if not applicable/busy."""
+        """Queue a type check away from the detection thread: on the HD frame for a far vehicle, and for any
+        vehicle when the larger body-type model is in use (~0.75 s). False if not applicable/busy."""
         hd, worker = self.hd, self._detections
-        if hd is None or not hd.running or not hasattr(worker, "run_later"):
+        if not hasattr(worker, "run_later"):
             return False
+        body = getattr(classifier, "body", None)
         _, _, bw, bh = track.big_box
-        if max(bw, bh) >= self.HD_FAR_FRACTION * track.big_frame.shape[1]:
-            return False
         now = time.time()
-        if now - self._last_hd_grab < self.HD_MIN_INTERVAL:
+        far = (hd is not None and hd.running and max(bw, bh) < self.HD_FAR_FRACTION * track.big_frame.shape[1]
+               and now - self._last_hd_grab >= self.HD_MIN_INTERVAL)
+        if not far and not (body is not None and body.ready):
             return False
         track.type_pending = True
 
         def job() -> None:
             try:
-                view = self._hd_view(track)
+                view = self._hd_view(track) if far else None
                 newly_delivery = self._check_vehicle_type(classifier, track, view)
                 if first or newly_delivery:
                     self._report_track(track, confirmed, ts)
@@ -442,7 +444,8 @@ class CameraPipeline:
         if not worker.run_later(job):
             track.type_pending = False
             return False
-        self._last_hd_grab = now
+        if far:
+            self._last_hd_grab = now
         return True
 
     def _hd_view(self, track) -> Optional[Tuple[np.ndarray, Tuple[int, int, int, int]]]:

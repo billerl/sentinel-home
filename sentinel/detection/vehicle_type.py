@@ -24,10 +24,18 @@ import cv2
 import numpy as np
 
 from sentinel.detection.objects import PROJECT_ROOT, compile_for_device
+from sentinel.logging_utils import app_logger
 
 CLASSIFIER_DIR = os.path.join(PROJECT_ROOT, "models", "classifier")
 VISION_MODEL = os.path.join(CLASSIFIER_DIR, "clip_vit_b32_vision.onnx")
 PROMPTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vehicle_prompts.npz")
+# Optional second model for the body type only (car / SUV / pickup / van). On 165 hand-labelled passes on these
+# cameras ViT-B/32 named 68% right (pickups and cars often "SUV"), ViT-L/14 with the same descriptions 92%
+# (2026-12-13). Without the model file, ViT-B/32 decides as before. Deliveries and tractors stay with B/32,
+# whose thresholds were tuned on them.
+BODY_MODEL = os.path.join(CLASSIFIER_DIR, "clip_vit_l14_vision.onnx")
+BODY_PROMPTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "body_prompts.npz")
+BODY_TYPES = ("car", "suv", "pickup", "minivan", "van")
 
 # key -> (phrase used in alerts, is a delivery, CLIP descriptions)
 VEHICLE_TYPES: Dict[str, Tuple[Optional[str], bool, List[str]]] = {
@@ -113,11 +121,73 @@ def is_daylight(frame: np.ndarray) -> bool:
     return float(np.median(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))) >= 60.0
 
 
+class BodyTypeModel:
+    """CLIP ViT-L/14 choosing among BODY_TYPES. Loads on its own thread (600 MB), so start-up doesn't wait."""
+
+    def __init__(self, model_path: str = BODY_MODEL, prompts_path: str = BODY_PROMPTS_FILE,
+                 device: str = "CPU") -> None:
+        # CPU on purpose: on the iGPU each check held the object detector up (25 ms -> 450 ms a frame).
+        self.ready = False
+        self.error: Optional[str] = None
+        self._lock = threading.Lock()
+        self._loader: Optional[threading.Thread] = None
+        if os.path.isfile(model_path) and os.path.isfile(prompts_path):
+            self._loader = threading.Thread(target=self._load, args=(model_path, prompts_path, device),
+                                            name="body-type-load", daemon=True)
+            self._loader.start()
+
+    def _load(self, model_path: str, prompts_path: str, device: str) -> None:
+        try:
+            import openvino as ov
+
+            data = np.load(prompts_path)
+            self._owners = np.array([str(k) for k in data["keys"]])
+            self._text = data["embeddings"].astype(np.float32)
+            core = ov.Core()
+            model = core.read_model(model_path)
+            model.reshape([1, 3, 224, 224])
+            compiled, _ = compile_for_device(core, model, device, 4)
+            self._request = compiled.create_infer_request()
+            self.ready = True
+            app_logger.log("info", "body_type_model_ready", component="detection", action="load_body_model")
+        except Exception as e:  # ImportError, broken download
+            self.error = str(e)
+            app_logger.log("warning", "body_type_model_unavailable", error_message=self.error,
+                           component="detection", action="load_body_model")
+
+    def wait(self) -> bool:
+        if self._loader is not None:
+            self._loader.join()
+        return self.ready
+
+    def best(self, crop_bgr: np.ndarray) -> Tuple[str, float]:
+        """(body type, probability among BODY_TYPES) for a crop_for_clip picture."""
+        with self._lock:
+            self._request.infer({0: _clip_input(crop_bgr)})
+            # "image_embeds": the output with one row per picture (the other is per patch)
+            out = next(i for i, o in enumerate(self._request.model_outputs) if len(o.get_partial_shape()) == 2)
+            vec = self._request.get_output_tensor(out).data[0].astype(np.float32)
+        scores = 100.0 * (self._text @ (vec / (np.linalg.norm(vec) + 1e-8)))
+        exp = np.exp(scores - scores.max())
+        # each type by its best description, so types with more descriptions get no head start
+        top = {k: float(exp[self._owners == k].max()) for k in BODY_TYPES if (self._owners == k).any()}
+        key = max(top, key=top.get)
+        return key, top[key] / sum(top.values())
+
+
+def _clip_input(crop_bgr: np.ndarray) -> np.ndarray:
+    rgb = cv2.cvtColor(cv2.resize(crop_bgr, (224, 224), interpolation=cv2.INTER_CUBIC), cv2.COLOR_BGR2RGB)
+    return ((rgb.astype(np.float32) / 255.0 - MEAN) / STD).transpose(2, 0, 1)[None]
+
+
 class VehicleClassifier:
     """Thread-safe. ``available`` is False when OpenVINO, the model or the prompts are missing."""
 
+    body: Optional[BodyTypeModel] = None  # the larger model's second look at body type, when installed
+
     def __init__(self, model_path: str = VISION_MODEL, prompts_path: str = PROMPTS_FILE,
-                 threads: int = 2, device: str = "CPU") -> None:
+                 threads: int = 2, device: str = "CPU", body: Optional[BodyTypeModel] = None) -> None:
+        self.body = body
         self.available = False
         self.device = None
         self.error: Optional[str] = None
@@ -144,8 +214,7 @@ class VehicleClassifier:
             self.error = str(e)
 
     def embed(self, crop_bgr: np.ndarray) -> np.ndarray:
-        rgb = cv2.cvtColor(cv2.resize(crop_bgr, (224, 224), interpolation=cv2.INTER_CUBIC), cv2.COLOR_BGR2RGB)
-        blob = ((rgb.astype(np.float32) / 255.0 - MEAN) / STD).transpose(2, 0, 1)[None]
+        blob = _clip_input(crop_bgr)
         with self._lock:
             self._request.infer({0: blob})
             vec = self._request.get_output_tensor(0).data[0].copy()
@@ -178,6 +247,9 @@ class VehicleClassifier:
             probs = {k: p / total for k, p in rest.items()}
             ranked = sorted(probs.items(), key=lambda kv: -kv[1])
         key, prob = ranked[0]
+        if key in BODY_TYPES and self.body is not None and self.body.ready:
+            key, prob = self.body.best(crop_for_clip(frame, box))
+            return VehicleType(key, VEHICLE_TYPES[key][0], False, prob, probs)
         phrase, delivery, _ = VEHICLE_TYPES[key]
         if delivery:
             need = DELIVERY_MIN_PROB_NIGHT if is_greyscale(frame) else DELIVERY_MIN_PROB

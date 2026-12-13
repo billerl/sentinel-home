@@ -65,6 +65,11 @@ Use this file as continuity across chats. At the **start** of a new session, ask
     the only change was the real tractor; at night 13 parked cars had come out "tractor"). A tractor is the
     family's own when the Vehicles page has exactly one vehicle of kind "tractor" (fingerprints can't tell
     tractors apart; camera.py `_check_vehicle_type`).
+  - Body type (2026-12-13): ViT-B/32 often called pickups and cars "SUV". With the optional
+    `clip_vit_l14_vision.onnx` (`BodyTypeModel`, `body_prompts.npz`, loads in the background) ViT-L/14 decides
+    car / SUV / pickup / minivan / van whenever ViT-B/32's answer is one of those; deliveries and tractors are
+    unchanged. On 165 hand-labelled vehicle passes: 68% -> 88-91% (pickups 66 -> 95%); ~0.75 s per check on 4 CPU threads (not the iGPU:
+    it slowed object detection to 450 ms a frame), so with it every type check runs on the object-extras thread.
   - Which animal (2026-11-18, `subject_check.ANIMAL_ONLY_TYPES`): the family's black dog went out as "a bird" (YOLOX
     calls it bird/cow; "a black cat" pulled CLIP to cat). Extra dog/bird descriptions ("a black dog", "a crow"...)
     are stored in subject_prompts.npz flagged `animal_only` and used only for tracks the detector called an animal:

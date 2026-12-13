@@ -110,6 +110,7 @@ sentinel-home/                         # repository root
     │   ├── subject_check.py           # CLIP second opinion on people/animals: a cat called a person, which animal (+ subject_prompts.npz)
     │   ├── car_fingerprint.py         # DINOv2 fingerprints: which of the family's cars is this?
     │   ├── vehicle_prompts.npz        # Precomputed CLIP text embeddings (tools/build_vehicle_prompts.py)
+    │   ├── body_prompts.npz           # Same for the optional ViT-L/14 body-type model
     │   └── network_discovery.py       # RTSP discovery / resolve / endpoints
     ├── recordings/
     │   └── store.py                   # Clip index (SQLite), retention, MP4 transcoding for browsers

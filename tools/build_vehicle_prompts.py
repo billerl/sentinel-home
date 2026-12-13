@@ -12,6 +12,12 @@ Needs the CLIP ViT-B/32 text encoder and tokenizer (not used at runtime):
     python tools/build_vehicle_prompts.py /tmp/text_model.onnx /tmp/tokenizer.json [vehicle|subject|package ...]
 
 (name some of the three to rebuild only those)
+
+The body-type descriptions for the optional larger model (sentinel/detection/body_prompts.npz) need that model's own
+text encoder, so they are only built when asked for:
+
+    ... text_model.onnx and tokenizer.json from https://huggingface.co/Xenova/clip-vit-large-patch14
+    python tools/build_vehicle_prompts.py /tmp/l14_text.onnx /tmp/l14_tok.json body
 """
 
 import os
@@ -21,7 +27,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sentinel.detection import package_check, subject_check  # noqa: E402
-from sentinel.detection.vehicle_type import PROMPTS_FILE, TEMPLATES, VEHICLE_TYPES  # noqa: E402
+from sentinel.detection.vehicle_type import (BODY_PROMPTS_FILE, BODY_TYPES, PROMPTS_FILE,  # noqa: E402
+                                             TEMPLATES, VEHICLE_TYPES)
 
 
 def main(text_model: str, tokenizer_json: str, only=()) -> None:
@@ -41,8 +48,9 @@ def main(text_model: str, tokenizer_json: str, only=()) -> None:
     for name, path, types, extra in (
             ("vehicle", PROMPTS_FILE, vehicle_descriptions, {}),
             ("subject", subject_check.PROMPTS_FILE, subject_check.SUBJECT_TYPES, subject_check.ANIMAL_ONLY_TYPES),
-            ("package", package_check.PROMPTS_FILE, package_check.PACKAGE_TYPES, {})):
-        if only and name not in only:
+            ("package", package_check.PROMPTS_FILE, package_check.PACKAGE_TYPES, {}),
+            ("body", BODY_PROMPTS_FILE, {k: vehicle_descriptions[k] for k in BODY_TYPES}, {})):
+        if name not in only if only else name == "body":
             continue
         keys, rows, flags = [], [], []
         for flag, table in ((False, types), (True, extra)):

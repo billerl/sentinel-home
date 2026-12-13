@@ -133,6 +133,24 @@ class TestThresholds(unittest.TestCase):
         vt = _FakeClassifier({"suv": 0.38, "tractor": 0.05, "car": 0.3, "pickup": 0.27}).classify(self.COLOUR, (0, 0, 50, 50))
         self.assertEqual((vt.key, round(vt.prob, 2)), ("suv", 0.4))
 
+    def test_larger_model_decides_body_type_only(self):
+        """The optional ViT-L/14 picks car/SUV/pickup/van; deliveries and tractors are left as they were."""
+        body = types.SimpleNamespace(ready=True, best=lambda crop: ("pickup", 0.9))
+
+        def second_look(probs):
+            clf = _FakeClassifier(probs)
+            clf.body = body
+            return clf.classify(self.COLOUR, (0, 0, 50, 50))
+
+        self.assertEqual((second_look({"suv": 0.7, "car": 0.3}).key, second_look({"suv": 0.7}).phrase),
+                         ("pickup", "pickup truck"))
+        self.assertEqual(second_look({"pickup": 0.3, "car": 0.3, "suv": 0.39}).key, "pickup")  # was unsure
+        self.assertEqual(second_look({"ups": 0.7, "car": 0.3}).key, "ups")
+        self.assertEqual(second_look({"tractor": 0.8, "car": 0.2}).key, "tractor")
+        self.assertIsNone(second_look({"scenery": 0.9, "car": 0.1}))
+        body.ready = False  # still loading: the small model answers
+        self.assertEqual(second_look({"suv": 0.7, "car": 0.3}).key, "suv")
+
     def test_crop_is_square_and_safe_at_edges(self):
         crop = crop_for_clip(GREY, (600, 300, 100, 80))
         self.assertEqual(crop.shape[0], crop.shape[1])
