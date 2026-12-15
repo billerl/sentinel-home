@@ -8,8 +8,9 @@ position, their arrivals/departures at named places (home, school, the salon), a
 position for the family Timeline page (kept until the person deletes it; since 2026-10-31,
 when the family asked for a Google-Timeline-style history).
 
-A person's phone says where they are; their car is a separate thing. Family members swap
-cars, so answers give both: "Elizabeth is at the salon. Elizabeth's Fusion is at home."
+A person's phone says where they are; their car is a separate thing (family members swap cars). Answers about a
+person say where THEY are and leave their car out unless the car is asked about (user 2026-12-15); only when there is
+no phone data does the car stand in, saying so.
 
 A family member can also be a pet with a GPS tracker on its collar (a Meshtastic tracker heard by a LoRa
 base station, which posts its positions here like a phone: tools/meshtastic_bridge.py). Places are too loose
@@ -1270,14 +1271,8 @@ def answer_location(q: LocationQuestion, views: Dict[int, PersonView], places: L
                     text = f"{name} hasn't left — {name} is {whereabouts(v, places, now)}."
                 else:
                     text = f"I haven't seen {name} leave {place_phrase(asked)} in the last {HISTORY_DAYS} days."
-            if asked.is_home:
-                for car in v.cars:
-                    t = car.last_arrival if q.kind == "arrived" else car.last_departure
-                    if t:
-                        text += f" {_cap(car.name)} {'got home' if q.kind == 'arrived' else 'left'} {_when(t, now)}."
-                lines.append(text + _battery(v, now))
-                continue
-        lines.append(text + _cars(v, now) + _battery(v, now))
+        # (the person's phone says where they are; their car is only mentioned when asked about the car: user 2026-12-15)
+        lines.append(text + _battery(v, now))
         if v.place is None and q.kind in ("where", "at"):
             pins.append((name, v.fix["lat"], v.fix["lon"]))
     return "\n".join(lines) or "I don't know that person.", pins

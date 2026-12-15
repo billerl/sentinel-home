@@ -401,13 +401,22 @@ class TestQuestions(unittest.TestCase):
         text, _ = answer_location(LocationQuestion("battery", [dog.id]), views, s.places(), now)
         self.assertRegex(text, r"^Grace's tracker battery is at 62% \(as of (yesterday at )?\d+:\d\d[ap]m\)\.$")
 
+    def test_person_questions_leave_the_car_out(self):
+        """User 2026-12-15: asking about someone doesn't bring in their car (or when it left) unless the car is asked about."""
+        now = time.time()
+        fusion = CarLine("Elizabeth's Fusion", False, last_departure=now - 600, last_arrival=now - 7200)
+        views = {self.liz.id: self.view(self.liz, self.salon, SALON, now - 60, [fusion], since=now - 1800)}
+        for kind in ("where", "at", "arrived", "left"):
+            text, _ = answer_location(LocationQuestion(kind, [self.liz.id]), views, self.store.places(), now)
+            self.assertNotIn("Fusion", text, (kind, text))
+
     def test_phone_and_car_are_separate(self):
         now = time.time()
         fusion = CarLine("Elizabeth's Fusion", True)
         views = {self.liz.id: self.view(self.liz, self.salon, SALON, now - 60, [fusion], since=now - 1800)}
         text, pins = answer_location(LocationQuestion("where", [self.liz.id]), views, self.store.places(), now)
         self.assertIn("Elizabeth is at the salon (since", text)
-        self.assertIn("Elizabeth's Fusion is at home.", text)
+        self.assertNotIn("Fusion", text)  # (the car isn't asked about)
         self.assertEqual(pins, [])
         text, _ = answer_location(LocationQuestion("at", [self.liz.id]), views, self.store.places(), now)
         self.assertTrue(text.startswith("No — Elizabeth is at the salon"), text)
