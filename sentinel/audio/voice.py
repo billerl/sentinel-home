@@ -50,6 +50,14 @@ PRACTICE_SPEECH = (0.25, 2.0)  # seconds of talking a wake word takes; outside i
 # and that's it" (the user's rule, 2026-11-12; before, every answer was followed by 5 s of listening).
 FOLLOW_UP_WAIT = 30.0
 MAX_TURNS = 5  # ...but a TV can't keep it talking forever
+# Talking over the assistant (barge-in, user 2026-12-15): while a reply plays, the mic keeps listening; someone
+# speaking clearly (louder than the room AND than the speaker's own echo left after the Jabra's echo cancelling)
+# for BARGE_IN_CHUNKS in a row cuts the reply off and what they say is the next turn. Setting voice_barge_in.
+BARGE_IN_SKIP = 0.4  # seconds at the start of each reply not judged (the echo canceller settling)
+BARGE_IN_CHUNKS = 4  # 80 ms each: ~0.3 s of talking
+BARGE_IN_FACTOR = 6.0  # times the room's noise level
+BARGE_IN_ECHO = 3.0  # times the typical echo level of this reply so far
+BARGE_IN_FLOOR = 0.01
 NO_SPEECH_MAX = 0.6  # Whisper's own "this was noise" score; above it the words are usually invented
 # A follow-up (no wake word) scoring above this is doubtful: acted on only if Sentinel understands it itself,
 # never sent to Claude. Room talk got answered ("I don't want to get in the candy box", 0.42, 2026-11-03), while
@@ -166,6 +174,30 @@ def rms(audio: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(audio)))) if len(audio) else 0.0
 
 
+class BargeIn:
+    """Decides, from 80 ms loudness values heard while the assistant speaks, that someone is talking over it."""
+
+    def __init__(self, noise: float, seconds: float = CHUNK / RATE) -> None:
+        self.noise = noise
+        self.seconds = seconds
+        self.elapsed = 0.0
+        self.levels: List[float] = []  # (everything heard while speaking: the echo, for tuning)
+        self.run = 0
+
+    def echo(self) -> float:
+        """The typical level heard while speaking (median): mostly the speaker's own echo."""
+        return float(np.median(self.levels)) if self.levels else 0.0
+
+    def add(self, level: float) -> bool:
+        self.elapsed += self.seconds
+        if self.elapsed <= BARGE_IN_SKIP:
+            return False
+        bar = max(self.noise * BARGE_IN_FACTOR, self.echo() * BARGE_IN_ECHO, BARGE_IN_FLOOR)
+        self.levels.append(level)
+        self.run = self.run + 1 if level >= bar else 0
+        return self.run >= BARGE_IN_CHUNKS
+
+
 class SpeechEnd:
     """Decides when a spoken command is over, from 80 ms loudness values and the room's noise level."""
 
@@ -250,6 +282,13 @@ def says_stop(text: str) -> bool:
     sentences = [re.sub(r"[^a-z' ]", "", p.lower()).strip() for p in re.split(r"[.!?]+", text or "")]
     sentences = [p for p in sentences if p]
     return len(sentences) > 1 and any(re.fullmatch(r"(please )?stop( it| talking)?( please)?", p) for p in sentences)
+
+
+def stop_alone(text: str) -> bool:
+    """Just "Stop." (or "stop talking", "okay stop", "shut up") as a follow-up or said over a reply: the conversation is
+    over until the wake word (user 2026-12-15). Right after the wake word, "stop" is still a command (the music)."""
+    low = re.sub(r"\s+", " ", re.sub(r"[^a-z' ]", " ", (text or "").lower())).strip()
+    return bool(re.fullmatch(r"((okay|ok|no|hey) )?(please )?(stop|shut up)( it| talking| now| please)*( stop)*", low))
 
 
 # Claude's whole answer when the words made no sense (see assistant.py): she wasn't being talked to.
@@ -345,6 +384,8 @@ class VoiceAssistant:
         self._mode = "wake"  # wake -> busy -> listen -> busy -> wake
         self._queue: "queue.Queue[tuple]" = queue.Queue()  # (time, audio) while listening
         self._final = False  # the last reply was to a command: no listening for a follow-up
+        self._barge: Optional[BargeIn] = None  # set while a reply plays that may be talked over
+        self._barged = False  # someone talked over the last reply: their words wait in the queue
         self._ignore_until = 0.0  # chunks before this are the chime: kept for Whisper, not judged as speech
         self._noise = 0.003
         self._wake = None
@@ -476,6 +517,26 @@ class VoiceAssistant:
         if self._mode == "listen":
             self._queue.put((time.time(), audio))
             return
+        if self._mode == "speaking":
+            self._queue.put((time.time(), audio))
+            barge = self._barge
+            if barge is not None and barge.add(rms(audio)):
+                self._barged, self._mode = True, "listen"
+                # keep only the last ~0.6 s: the start of what they're saying (the rest was the reply's echo)
+                kept = []
+                while not self._queue.empty():
+                    kept.append(self._queue.get_nowait())
+                for item in kept[-(BARGE_IN_CHUNKS + 4):]:
+                    self._queue.put(item)
+                self._ignore_until = 0.0
+                try:
+                    self.speaker.stop_speaking()
+                except Exception:
+                    pass
+                app_logger.log("info", "voice_barge_in", mic_level=round(rms(audio), 4), echo=round(barge.echo(), 4),
+                               noise=round(self._noise, 4), after_s=round(barge.elapsed, 1), component="voice",
+                               action="listen")
+            return
         if self._mode != "wake":
             return
         level = rms(audio)
@@ -547,6 +608,9 @@ class VoiceAssistant:
     def _hear(self, wait: float = WAIT_FOR_SPEECH, fresh: bool = True, silence: float = END_SILENCE,
               max_len: float = MAX_COMMAND, prompt: Optional[str] = None) -> Optional[str]:
         """Record until the speaker stops, then transcribe. None = nothing said."""
+        if self._barged:  # (they talked over the reply: their words are already waiting)
+            fresh, self._barged = False, False
+            self._mode = "listen"
         if fresh:
             while not self._queue.empty():
                 self._queue.get_nowait()
@@ -664,11 +728,35 @@ class VoiceAssistant:
         else:
             self.speaking_as, self._reply_voice = str(self.settings.get("voice_name") or ""), ""
 
-    def _say(self, text: str) -> None:
-        if text and self._reply_voice:
-            self.speaker.speak(text, voice=self._reply_voice)
-        elif text:
-            self.speaker.speak(text)
+    def _say(self, text: str, interruptible: bool = False) -> None:
+        if not text:
+            return
+        # (never while the TV is on: it must not cut replies short or end up talking with the assistant, user
+        # 2026-12-15; words that do cut in are a follow-up, judged by the same doubt rules: never sent to Claude
+        # when they sound like room talk)
+        barge = interruptible and self.settings.get("voice_barge_in", True) and hasattr(self.speaker, "stop_speaking") \
+            and not self._tv_on()
+        if barge:
+            while not self._queue.empty():
+                self._queue.get_nowait()
+            self._barged = False
+            self._barge = BargeIn(self._noise)
+            self._mode = "speaking"
+        try:
+            if self._reply_voice:
+                self.speaker.speak(text, voice=self._reply_voice)
+            else:
+                self.speaker.speak(text)
+        finally:
+            if barge:
+                heard, self._barge = self._barge, None
+                if not self._barged:
+                    self._mode = "busy"
+                if heard is not None and heard.levels:  # (how loud the speaker's own echo is: for tuning)
+                    app_logger.log("info", "voice_echo", echo=round(heard.echo(), 4),
+                                   loudest=round(max(heard.levels), 4), noise=round(self._noise, 4),
+                                   barged=self._barged, seconds=round(heard.elapsed, 1), component="voice",
+                                   action="speak")
 
     def _tv_on(self) -> bool:
         try:
@@ -696,7 +784,7 @@ class VoiceAssistant:
         if reply.done and self.settings.get("voice_quiet_commands", True):
             self.speaker.tone("done")
             return True
-        self._say(casual(reply.text))
+        self._say(casual(reply.text), interruptible=True)
         if reply.practice is not None:
             self._practice(reply.practice)
             return False
@@ -721,7 +809,7 @@ class VoiceAssistant:
             self._ignore_until = time.time() + 0.15  # the chime's echo
             text = self._hear(fresh=False)
             for turn in range(MAX_TURNS):
-                if text and (is_cancel(text) or (turn and says_stop(text))):
+                if text and (is_cancel(text) or (turn and (says_stop(text) or stop_alone(text)))):
                     app_logger.log("info", "voice_cancelled", component="voice", action="conversation")
                     self.speaker.tone("cancel")
                     return
@@ -740,6 +828,9 @@ class VoiceAssistant:
                 if not self._respond(text, doubtful=doubtful):
                     self.speaker.tone("cancel")
                     return
+                if self._barged:  # talked over: what they're saying is the next turn (no chime, no wake word)
+                    text = self._hear(fresh=False)
+                    continue
                 if turn == MAX_TURNS - 1 or self._final or not self.settings.get("voice_follow_up", True):
                     return
                 self.speaker.tone("listen")
@@ -754,6 +845,7 @@ class VoiceAssistant:
         finally:
             time.sleep(0.3)  # let the speaker's echo die away before listening for the wake word again
             self._woke = None
+            self._barged, self._barge = False, None
             self.speaker.busy = False
             self._wake_reset = True
             self._mode = "wake"

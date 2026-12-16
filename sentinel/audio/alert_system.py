@@ -122,6 +122,9 @@ class AudioAlertSystem:
         self._volume: float = settings.get("volume", DEFAULT_VOLUME)
         self._play_lock = threading.Lock()  # one sound at a time: alerts never talk over the voice assistant
         self._busy = False
+        # Talking over the voice assistant (barge-in, 2026-12-15): stop_speaking() cuts the sentence being played
+        self._cut = threading.Event()
+        self._speaking_proc = None
         self.kokoro = None
         self.kokoro_voice = ""
         self._output: str = settings.get("audio_output", "speakers")
@@ -222,27 +225,51 @@ class AudioAlertSystem:
                 chunks.put(e)
             chunks.put(None)
 
+        cut = self._cut_event()
+        cut.clear()
         threading.Thread(target=make, name="kokoro", daemon=True).start()
         first = chunks.get()
         if first is None or isinstance(first, Exception):
             return False
+        if cut.is_set():
+            return True  # (interrupted before the first word)
         with self._play_lock:
             proc = self._open_raw_player(KOKORO_RATE)
+            self._speaking_proc = proc
             try:
                 item = first
-                while item is not None and not isinstance(item, Exception):
+                while item is not None and not isinstance(item, Exception) and not cut.is_set():
                     proc.stdin.write(item)
                     proc.stdin.flush()
                     item = chunks.get()
-            except (BrokenPipeError, OSError):
+            except (BrokenPipeError, OSError, ValueError):
                 pass
             finally:
+                self._speaking_proc = None
                 try:
-                    proc.stdin.close()
+                    if cut.is_set():
+                        proc.kill()
+                    else:
+                        proc.stdin.close()
                     proc.wait(timeout=120)
                 except Exception:
                     proc.kill()
         return True
+
+    def _cut_event(self) -> threading.Event:
+        if "_cut" not in self.__dict__:
+            self._cut = threading.Event()
+        return self._cut
+
+    def stop_speaking(self) -> None:
+        """Cut the voice assistant off mid-sentence (someone started talking over it)."""
+        self._cut_event().set()
+        proc = getattr(self, "_speaking_proc", None)
+        if proc is not None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
 
     def _open_raw_player(self, rate: int):
         server = self._remote_desktop_sound() if self._output == "remote" else None

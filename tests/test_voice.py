@@ -655,3 +655,154 @@ class TestWhisperPrompt(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBargeIn(unittest.TestCase):
+    """Talking over the assistant (user 2026-12-15): speech louder than the room and the reply's own echo cuts it off."""
+
+    def test_steady_echo_never_counts_as_someone_talking(self):
+        b = v.BargeIn(noise=0.003)
+        self.assertFalse(any(b.add(0.02) for _ in range(100)))  # (8 s of the speaker's own echo)
+
+    def test_someone_talking_over_it_is_noticed_in_a_third_of_a_second(self):
+        b = v.BargeIn(noise=0.003)
+        for _ in range(20):
+            self.assertFalse(b.add(0.012))  # the reply's echo
+        got = [b.add(0.2) for _ in range(v.BARGE_IN_CHUNKS)]
+        self.assertEqual(got, [False] * (v.BARGE_IN_CHUNKS - 1) + [True])
+
+    def test_the_first_moment_of_a_reply_isnt_judged(self):
+        b = v.BargeIn(noise=0.003)
+        self.assertFalse(any(b.add(0.5) for _ in range(int(v.BARGE_IN_SKIP / (v.CHUNK / v.RATE)))))
+
+    def test_a_cough_is_too_short(self):
+        b = v.BargeIn(noise=0.003)
+        for _ in range(10):
+            b.add(0.01)
+        self.assertFalse(any(b.add(level) for level in (0.3, 0.3, 0.01, 0.01, 0.3, 0.01)))
+
+
+class BargeSpeaker(FakeSpeaker):
+    """Plays replies while the mic 'hears' the reply's echo, then (for the first reply) someone talking over it."""
+
+    def __init__(self, va_box, talk_over=1):
+        super().__init__()
+        self.va_box, self.talk_over, self.stopped = va_box, talk_over, 0
+
+    def speak(self, text, voice=""):
+        super().speak(text, voice)
+        va = self.va_box[0]
+        if va._mode != "speaking":
+            return
+        loud = self.talk_over > 0
+        self.talk_over -= 1
+        for i in range(30):
+            if va._mode != "speaking":
+                break
+            level = 0.3 if loud and i >= 10 else 0.01
+            va._on_chunk(np.full(v.CHUNK, level, np.float32))
+
+    def stop_speaking(self):
+        self.stopped += 1
+
+
+class TestTalkingOver(unittest.TestCase):
+    def run_talk(self, heard, replies, **settings):
+        box = []
+        speaker = BargeSpeaker(box)
+        asked = []
+
+        def answer(text, say):
+            asked.append(text)
+            return replies.pop(0)
+
+        va = VoiceAssistant(settings, answer, speaker)
+        box.append(va)
+        with mock.patch.object(va, "_hear", side_effect=heard) as hear:
+            va._conversation()
+        return speaker, va, asked, hear
+
+    def test_talking_over_a_reply_cuts_it_off_and_answers_the_new_words(self):
+        speaker, va, asked, hear = self.run_talk(
+            ["tell me about the weather this week", "actually, who's home", None],
+            [VoiceReply("Monday is sunny, Tuesday is rainy, Wednesday is windy."), VoiceReply("Kate is home.")])
+        self.assertEqual(speaker.stopped, 1)
+        self.assertEqual(asked, ["tell me about the weather this week", "actually, who's home"])
+        self.assertEqual(hear.call_args_list[1], mock.call(fresh=False))  # (the words already heard are kept)
+        self.assertNotIn("<listen>", speaker.said[1:])  # no chime before the interruption is answered
+        self.assertEqual(va._mode, "wake")
+        self.assertFalse(va._barged)
+
+    def test_not_talked_over_ends_as_before(self):
+        box = []
+        speaker = BargeSpeaker(box, talk_over=0)
+        va = VoiceAssistant({}, lambda text, say: VoiceReply("Kate is home."), speaker)
+        box.append(va)
+        with mock.patch.object(va, "_hear", side_effect=["who's home", None]):
+            va._conversation()
+        self.assertEqual(speaker.stopped, 0)
+        self.assertEqual(speaker.said, ["<listen>", "Kate is home."])
+
+    def test_setting_off_means_no_talking_over(self):
+        speaker, va, asked, _ = self.run_talk(["tell me a story", None],
+                                              [VoiceReply("Once upon a time there was a dog.")], voice_barge_in=False)
+        self.assertEqual(speaker.stopped, 0)
+        self.assertEqual(asked, ["tell me a story"])
+
+    def test_never_while_the_tv_is_on(self):
+        box = []
+        speaker = BargeSpeaker(box)
+        replies = [VoiceReply("Monday is sunny, Tuesday is rainy.")]
+        va = VoiceAssistant({}, lambda text, say: replies.pop(0), speaker)
+        va.tv_on = lambda: True
+        box.append(va)
+        with mock.patch.object(va, "_hear", side_effect=["the weather this week", None]):
+            va._conversation()
+        self.assertEqual(speaker.stopped, 0)  # (the TV's talking can't cut the reply off)
+        self.assertEqual(va._mode, "wake")
+
+    def test_mumbled_words_that_cut_in_never_go_to_claude(self):
+        box = []
+        speaker = BargeSpeaker(box)
+        doubts = []
+
+        def answer(text, say, doubtful=False):
+            doubts.append((text, doubtful))
+            return VoiceReply("Monday is sunny, Tuesday is rainy.") if not doubtful else None
+
+        va = VoiceAssistant({}, answer, speaker)
+        box.append(va)
+
+        def hear(**kw):
+            if hear.n == 0:
+                hear.n, va.last_doubt = 1, 0.0
+                return "the weather this week"
+            va.last_doubt = 0.9  # (Whisper doubted it: room talk)
+            return "and then he said to the man"
+
+        hear.n = 0
+        with mock.patch.object(va, "_hear", side_effect=hear):
+            va._conversation()
+        self.assertEqual(doubts, [("the weather this week", False), ("and then he said to the man", True)])
+        self.assertEqual(va._mode, "wake")
+
+    def test_saying_stop_over_a_reply_ends_the_conversation(self):
+        # "Stop or cancel ends the conversation until the wake word is said again" (user, 2026-12-15)
+        for word in ("Stop.", "Cancel."):
+            speaker, va, asked, _ = self.run_talk(["tell me about the weather this week", word, "who's home"],
+                                                  [VoiceReply("Monday is sunny, Tuesday is rainy.")])
+            self.assertEqual(speaker.stopped, 1)
+            self.assertEqual(asked, ["tell me about the weather this week"])  # ("who's home" never heard)
+            self.assertEqual(speaker.said[-1], "<cancel>")
+            self.assertEqual(va._mode, "wake")
+
+    def test_a_plain_stop_as_a_follow_up_ends_it_too(self):
+        said, _va = TestConversation().run_talk(["who's home", "Stop."], VoiceReply("Kate is home.", chat=True))
+        self.assertEqual(said[-1], "<cancel>")
+
+    def test_stop_right_after_the_wake_word_is_still_a_command(self):
+        asked = []
+        va = VoiceAssistant({}, lambda text, say: asked.append(text) or VoiceReply("Stopped.", done=True), FakeSpeaker())
+        with mock.patch.object(va, "_hear", side_effect=["Stop.", None]):
+            va._conversation()
+        self.assertEqual(asked, ["Stop."])  # (the music: not a cancel at the first turn)
