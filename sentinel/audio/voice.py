@@ -56,7 +56,7 @@ MAX_TURNS = 5  # ...but a TV can't keep it talking forever
 BARGE_IN_SKIP = 0.4  # seconds at the start of each reply not judged: they teach the echo level (canceller settling)
 # Loud in BARGE_IN_CHUNKS of the last BARGE_IN_WINDOW 80 ms chunks (not all in a row: a quick "Stop." is ~4 chunks
 # and words dip between syllables; measured 2026-12-15: echo 0.0018 = the quiet room, the user's "Stop" 0.07)
-BARGE_IN_CHUNKS, BARGE_IN_WINDOW = 3, 5
+BARGE_IN_CHUNKS, BARGE_IN_WINDOW = 2, 4  # (a live "Stop" at 22:44 was only 2 chunks: 29/31, room 2)
 BARGE_IN_FACTOR = 6.0  # times the room's noise level
 BARGE_IN_ECHO = 3.0  # times the typical echo level of this reply so far
 BARGE_IN_FLOOR = 0.01
@@ -64,7 +64,7 @@ BARGE_IN_FLOOR = 0.01
 # what cuts in is a follow-up, judged by the doubt rules (room talk is never sent to Claude and ends it).
 # (same count: a live "Stop" with the TV on was exactly 3 loud chunks, 34/73/50 thousandths against a room and
 # echo of 2, and was missed at 4; 2026-12-15)
-BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS, BARGE_IN_TV_WINDOW = 12.0, 3, 5
+BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS, BARGE_IN_TV_WINDOW = 12.0, 2, 4
 NO_SPEECH_MAX = 0.6  # Whisper's own "this was noise" score; above it the words are usually invented
 # A follow-up (no wake word) scoring above this is doubtful: acted on only if Sentinel understands it itself,
 # never sent to Claude. Room talk got answered ("I don't want to get in the candy box", 0.42, 2026-11-03), while

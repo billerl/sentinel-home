@@ -675,11 +675,16 @@ class TestBargeIn(unittest.TestCase):
         b = v.BargeIn(noise=0.003)
         self.assertFalse(any(b.add(0.5) for _ in range(int(v.BARGE_IN_SKIP / (v.CHUNK / v.RATE)))))
 
-    def test_a_cough_is_too_short(self):
+    def test_a_single_click_is_too_short(self):
         b = v.BargeIn(noise=0.003)
         for _ in range(10):
             b.add(0.01)
-        self.assertFalse(any(b.add(level) for level in (0.3, 0.3, 0.01, 0.01, 0.01, 0.01, 0.3, 0.01, 0.01)))
+        self.assertFalse(any(b.add(level) for level in (0.3, 0.01, 0.01, 0.01, 0.01, 0.3, 0.01, 0.01, 0.01)))
+
+    def test_the_shortest_live_stop_counts(self):
+        b = v.BargeIn(noise=0.0016, tv=True)  # (22:44 2026-12-15, TV on: "Stop" was just 2 chunks)
+        trace = [2, 2, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 3, 4, 2, 2, 2, 2, 2, 2, 2, 2, 29, 31, 2, 2]
+        self.assertTrue(any(b.add(x / 1000) for x in trace))
 
     def test_a_quick_stop_with_a_dip_between_sounds_is_enough(self):
         # "Stop." measured 2026-12-15: ~0.07 against a quiet room (0.0018) and an echo as quiet as the room
