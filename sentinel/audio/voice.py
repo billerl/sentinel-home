@@ -53,11 +53,14 @@ MAX_TURNS = 5  # ...but a TV can't keep it talking forever
 # Talking over the assistant (barge-in, user 2026-12-15): while a reply plays, the mic keeps listening; someone
 # speaking clearly (louder than the room AND than the speaker's own echo left after the Jabra's echo cancelling)
 # for BARGE_IN_CHUNKS in a row cuts the reply off and what they say is the next turn. Setting voice_barge_in.
-BARGE_IN_SKIP = 0.4  # seconds at the start of each reply not judged (the echo canceller settling)
+BARGE_IN_SKIP = 0.4  # seconds at the start of each reply not judged: they teach the echo level (canceller settling)
 BARGE_IN_CHUNKS = 4  # 80 ms each: ~0.3 s of talking
 BARGE_IN_FACTOR = 6.0  # times the room's noise level
 BARGE_IN_ECHO = 3.0  # times the typical echo level of this reply so far
 BARGE_IN_FLOOR = 0.01
+# With a TV on (it talks too): louder and longer before a reply is cut off. The TV still can't hold a conversation:
+# what cuts in is a follow-up, judged by the doubt rules (room talk is never sent to Claude and ends it).
+BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS = 12.0, 6
 NO_SPEECH_MAX = 0.6  # Whisper's own "this was noise" score; above it the words are usually invented
 # A follow-up (no wake word) scoring above this is doubtful: acted on only if Sentinel understands it itself,
 # never sent to Claude. Room talk got answered ("I don't want to get in the candy box", 0.42, 2026-11-03), while
@@ -177,11 +180,13 @@ def rms(audio: np.ndarray) -> float:
 class BargeIn:
     """Decides, from 80 ms loudness values heard while the assistant speaks, that someone is talking over it."""
 
-    def __init__(self, noise: float, seconds: float = CHUNK / RATE) -> None:
+    def __init__(self, noise: float, seconds: float = CHUNK / RATE, tv: bool = False) -> None:
         self.noise = noise
+        self.factor, self.need = (BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS) if tv else (BARGE_IN_FACTOR, BARGE_IN_CHUNKS)
         self.seconds = seconds
         self.elapsed = 0.0
-        self.levels: List[float] = []  # (everything heard while speaking: the echo, for tuning)
+        self.levels: List[float] = []  # what was heard while speaking that wasn't someone talking: the echo
+        self.loudest = 0.0
         self.run = 0
 
     def echo(self) -> float:
@@ -190,12 +195,18 @@ class BargeIn:
 
     def add(self, level: float) -> bool:
         self.elapsed += self.seconds
-        if self.elapsed <= BARGE_IN_SKIP:
+        if self.elapsed <= BARGE_IN_SKIP:  # (the first moment of each reply teaches the echo level, never judged)
+            self.levels.append(level)
+            self.loudest = max(self.loudest, level)
             return False
-        bar = max(self.noise * BARGE_IN_FACTOR, self.echo() * BARGE_IN_ECHO, BARGE_IN_FLOOR)
-        self.levels.append(level)
-        self.run = self.run + 1 if level >= bar else 0
-        return self.run >= BARGE_IN_CHUNKS
+        bar = max(self.noise * self.factor, self.echo() * BARGE_IN_ECHO, BARGE_IN_FLOOR)
+        self.loudest = max(self.loudest, level)
+        if level >= bar:  # (someone talking: kept out of the echo level, or it would rise above their voice)
+            self.run += 1
+        else:
+            self.run = 0
+            self.levels.append(level)
+        return self.run >= self.need
 
 
 class SpeechEnd:
@@ -731,16 +742,16 @@ class VoiceAssistant:
     def _say(self, text: str, interruptible: bool = False) -> None:
         if not text:
             return
-        # (never while the TV is on: it must not cut replies short or end up talking with the assistant, user
-        # 2026-12-15; words that do cut in are a follow-up, judged by the same doubt rules: never sent to Claude
-        # when they sound like room talk)
-        barge = interruptible and self.settings.get("voice_barge_in", True) and hasattr(self.speaker, "stop_speaking") \
-            and not self._tv_on()
+        # (with the TV on it takes louder, longer talking: BargeIn(tv=True). Words that do cut in are a follow-up,
+        # judged by the same doubt rules: never sent to Claude when they sound like room talk, so the assistant
+        # can't end up talking with the TV, user 2026-12-15)
+        barge = interruptible and self.settings.get("voice_barge_in", True) and hasattr(self.speaker, "stop_speaking")
         if barge:
             while not self._queue.empty():
                 self._queue.get_nowait()
             self._barged = False
-            self._barge = BargeIn(self._noise)
+            tv = self._tv_on()
+            self._barge = BargeIn(self._noise, tv=tv)
             self._mode = "speaking"
         try:
             if self._reply_voice:
@@ -752,10 +763,11 @@ class VoiceAssistant:
                 heard, self._barge = self._barge, None
                 if not self._barged:
                     self._mode = "busy"
-                if heard is not None and heard.levels:  # (how loud the speaker's own echo is: for tuning)
+                if heard is not None and (heard.levels or heard.loudest):  # (how loud its own echo is: for tuning)
                     app_logger.log("info", "voice_echo", echo=round(heard.echo(), 4),
-                                   loudest=round(max(heard.levels), 4), noise=round(self._noise, 4),
-                                   barged=self._barged, seconds=round(heard.elapsed, 1), component="voice",
+                                   loudest=round(heard.loudest, 4), noise=round(self._noise, 4),
+                                   barged=self._barged, seconds=round(heard.elapsed, 1), tv=heard.need == BARGE_IN_TV_CHUNKS,
+                                   component="voice",
                                    action="speak")
 
     def _tv_on(self) -> bool:

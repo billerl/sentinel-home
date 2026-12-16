@@ -749,17 +749,19 @@ class TestTalkingOver(unittest.TestCase):
         self.assertEqual(speaker.stopped, 0)
         self.assertEqual(asked, ["tell me a story"])
 
-    def test_never_while_the_tv_is_on(self):
-        box = []
-        speaker = BargeSpeaker(box)
-        replies = [VoiceReply("Monday is sunny, Tuesday is rainy.")]
-        va = VoiceAssistant({}, lambda text, say: replies.pop(0), speaker)
-        va.tv_on = lambda: True
-        box.append(va)
-        with mock.patch.object(va, "_hear", side_effect=["the weather this week", None]):
-            va._conversation()
-        self.assertEqual(speaker.stopped, 0)  # (the TV's talking can't cut the reply off)
-        self.assertEqual(va._mode, "wake")
+    def test_with_the_tv_on_it_takes_longer_louder_talking(self):
+        quiet_room = v.BargeIn(noise=0.003)
+        tv_room = v.BargeIn(noise=0.003, tv=True)
+        for b in (quiet_room, tv_room):
+            for _ in range(10):
+                b.add(0.01)
+        self.assertTrue(any(quiet_room.add(0.2) for _ in range(v.BARGE_IN_CHUNKS)))
+        self.assertFalse(any(tv_room.add(0.2) for _ in range(v.BARGE_IN_CHUNKS)))  # (a TV line, not someone)
+        self.assertTrue(any(tv_room.add(0.2) for _ in range(v.BARGE_IN_TV_CHUNKS)))
+        tv_loud = v.BargeIn(noise=0.02, tv=True)  # (the TV makes the room loud)
+        for _ in range(10):
+            tv_loud.add(0.03)
+        self.assertFalse(any(tv_loud.add(0.15) for _ in range(20)))  # (TV-level talking never cuts in)
 
     def test_mumbled_words_that_cut_in_never_go_to_claude(self):
         box = []
