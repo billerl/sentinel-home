@@ -689,6 +689,11 @@ class TestBargeIn(unittest.TestCase):
                 b.add(0.0018)
             self.assertTrue(any(b.add(level) for level in (0.07, 0.068, 0.01, 0.06, 0.05, 0.002)), tv)
 
+    def test_the_live_stop_that_was_missed_now_counts(self):
+        b = v.BargeIn(noise=0.0016, tv=True)  # (22:34 2026-12-15, TV on: levels in thousandths)
+        trace = [2] * 37 + [34, 73, 50] + [2] * 5
+        self.assertTrue(any(b.add(x / 1000) for x in trace))
+
 
 class BargeSpeaker(FakeSpeaker):
     """Plays replies while the mic 'hears' the reply's echo, then (for the first reply) someone talking over it."""
@@ -764,8 +769,14 @@ class TestTalkingOver(unittest.TestCase):
             for _ in range(10):
                 b.add(0.01)
         self.assertTrue(any(quiet_room.add(0.2) for _ in range(v.BARGE_IN_CHUNKS)))
-        self.assertFalse(any(tv_room.add(0.2) for _ in range(v.BARGE_IN_CHUNKS)))  # (needs a little more)
-        self.assertTrue(tv_room.add(0.2))
+        self.assertTrue(any(tv_room.add(0.2) for _ in range(v.BARGE_IN_TV_CHUNKS)))
+        # just above a quiet room's bar, but not the TV's
+        q, t = v.BargeIn(noise=0.0018), v.BargeIn(noise=0.0018, tv=True)
+        for b in (q, t):
+            for _ in range(10):
+                b.add(0.0018)
+        self.assertTrue(any(q.add(0.015) for _ in range(5)))
+        self.assertFalse(any(t.add(0.015) for _ in range(5)))
         tv_loud = v.BargeIn(noise=0.02, tv=True)  # (the TV makes the room loud)
         for _ in range(10):
             tv_loud.add(0.03)

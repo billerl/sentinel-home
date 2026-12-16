@@ -62,7 +62,9 @@ BARGE_IN_ECHO = 3.0  # times the typical echo level of this reply so far
 BARGE_IN_FLOOR = 0.01
 # With a TV on (it talks too): louder and longer before a reply is cut off. The TV still can't hold a conversation:
 # what cuts in is a follow-up, judged by the doubt rules (room talk is never sent to Claude and ends it).
-BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS, BARGE_IN_TV_WINDOW = 12.0, 4, 6
+# (same count: a live "Stop" with the TV on was exactly 3 loud chunks, 34/73/50 thousandths against a room and
+# echo of 2, and was missed at 4; 2026-12-15)
+BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS, BARGE_IN_TV_WINDOW = 12.0, 3, 5
 NO_SPEECH_MAX = 0.6  # Whisper's own "this was noise" score; above it the words are usually invented
 # A follow-up (no wake word) scoring above this is doubtful: acted on only if Sentinel understands it itself,
 # never sent to Claude. Room talk got answered ("I don't want to get in the candy box", 0.42, 2026-11-03), while
@@ -190,6 +192,7 @@ class BargeIn:
         self.seconds = seconds
         self.elapsed = 0.0
         self.levels: List[float] = []  # what was heard while speaking that wasn't someone talking: the echo
+        self.trace: List[float] = []  # every 80 ms level while speaking (logged, for tuning)
         self.loudest = 0.0
         self.run = 0
 
@@ -199,6 +202,7 @@ class BargeIn:
 
     def add(self, level: float) -> bool:
         self.elapsed += self.seconds
+        self.trace.append(level)
         if self.elapsed <= BARGE_IN_SKIP:  # (the first moment of each reply teaches the echo level, never judged)
             self.levels.append(level)
             self.loudest = max(self.loudest, level)
@@ -770,7 +774,8 @@ class VoiceAssistant:
                 if heard is not None and (heard.levels or heard.loudest):  # (how loud its own echo is: for tuning)
                     app_logger.log("info", "voice_echo", echo=round(heard.echo(), 4),
                                    loudest=round(heard.loudest, 4), noise=round(self._noise, 4),
-                                   barged=self._barged, seconds=round(heard.elapsed, 1), tv=heard.need == BARGE_IN_TV_CHUNKS,
+                                   barged=self._barged, seconds=round(heard.elapsed, 1), tv=heard.factor == BARGE_IN_TV_FACTOR,
+                                   trace=[round(x * 1000) for x in heard.trace[:250]],  # (thousandths)
                                    component="voice",
                                    action="speak")
 
