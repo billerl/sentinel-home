@@ -1649,7 +1649,8 @@ class Engine:
                 VoiceReply("Sorry, I can't answer that one. Try asking who's home, or did anyone come by today.")
         reply, earlier = None, []
         if self.assistant.remaining_today() > 0:
-            say("Let me think.")
+            # (no spoken "Let me think." first: speaking blocks, so it held every Claude answer back 2-3 s; the user
+            # asked for straight to Claude, 2026-12-15)
             earlier = self._voice_chat if time.time() - self._voice_chat_at < VOICE_CHAT_SECONDS else []
             said_before = "".join(f"\nThey said: {q}\nYou said: {a}" for q, a in earlier)
             try:

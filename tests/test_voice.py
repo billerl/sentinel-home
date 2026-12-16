@@ -591,7 +591,7 @@ class TestEngineVoiceAnswers(unittest.TestCase):
                 mock.patch.object(self.engine, "assistant_context", return_value="DATA"):
             reply = self.ask("Was it busy out back this afternoon or pretty quiet?")
         self.assertEqual(reply.text, "It was quiet out back.")
-        self.assertEqual(self.said, ["Let me think."])
+        self.assertEqual(self.said, [])  # straight to Claude: no "Let me think." first (user, 2026-12-15)
         self.assertTrue(ask.call_args.kwargs["voice"])
 
     def test_open_ended_answers_keep_the_conversation_and_remember_it(self):
