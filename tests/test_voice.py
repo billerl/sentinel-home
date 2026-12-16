@@ -679,7 +679,15 @@ class TestBargeIn(unittest.TestCase):
         b = v.BargeIn(noise=0.003)
         for _ in range(10):
             b.add(0.01)
-        self.assertFalse(any(b.add(level) for level in (0.3, 0.3, 0.01, 0.01, 0.3, 0.01)))
+        self.assertFalse(any(b.add(level) for level in (0.3, 0.3, 0.01, 0.01, 0.01, 0.01, 0.3, 0.01, 0.01)))
+
+    def test_a_quick_stop_with_a_dip_between_sounds_is_enough(self):
+        # "Stop." measured 2026-12-15: ~0.07 against a quiet room (0.0018) and an echo as quiet as the room
+        for tv in (False, True):
+            b = v.BargeIn(noise=0.0018, tv=tv)
+            for _ in range(10):
+                b.add(0.0018)
+            self.assertTrue(any(b.add(level) for level in (0.07, 0.068, 0.01, 0.06, 0.05, 0.002)), tv)
 
 
 class BargeSpeaker(FakeSpeaker):
@@ -756,8 +764,8 @@ class TestTalkingOver(unittest.TestCase):
             for _ in range(10):
                 b.add(0.01)
         self.assertTrue(any(quiet_room.add(0.2) for _ in range(v.BARGE_IN_CHUNKS)))
-        self.assertFalse(any(tv_room.add(0.2) for _ in range(v.BARGE_IN_CHUNKS)))  # (a TV line, not someone)
-        self.assertTrue(any(tv_room.add(0.2) for _ in range(v.BARGE_IN_TV_CHUNKS)))
+        self.assertFalse(any(tv_room.add(0.2) for _ in range(v.BARGE_IN_CHUNKS)))  # (needs a little more)
+        self.assertTrue(tv_room.add(0.2))
         tv_loud = v.BargeIn(noise=0.02, tv=True)  # (the TV makes the room loud)
         for _ in range(10):
             tv_loud.add(0.03)

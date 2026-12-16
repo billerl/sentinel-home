@@ -54,13 +54,15 @@ MAX_TURNS = 5  # ...but a TV can't keep it talking forever
 # speaking clearly (louder than the room AND than the speaker's own echo left after the Jabra's echo cancelling)
 # for BARGE_IN_CHUNKS in a row cuts the reply off and what they say is the next turn. Setting voice_barge_in.
 BARGE_IN_SKIP = 0.4  # seconds at the start of each reply not judged: they teach the echo level (canceller settling)
-BARGE_IN_CHUNKS = 4  # 80 ms each: ~0.3 s of talking
+# Loud in BARGE_IN_CHUNKS of the last BARGE_IN_WINDOW 80 ms chunks (not all in a row: a quick "Stop." is ~4 chunks
+# and words dip between syllables; measured 2026-12-15: echo 0.0018 = the quiet room, the user's "Stop" 0.07)
+BARGE_IN_CHUNKS, BARGE_IN_WINDOW = 3, 5
 BARGE_IN_FACTOR = 6.0  # times the room's noise level
 BARGE_IN_ECHO = 3.0  # times the typical echo level of this reply so far
 BARGE_IN_FLOOR = 0.01
 # With a TV on (it talks too): louder and longer before a reply is cut off. The TV still can't hold a conversation:
 # what cuts in is a follow-up, judged by the doubt rules (room talk is never sent to Claude and ends it).
-BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS = 12.0, 6
+BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS, BARGE_IN_TV_WINDOW = 12.0, 4, 6
 NO_SPEECH_MAX = 0.6  # Whisper's own "this was noise" score; above it the words are usually invented
 # A follow-up (no wake word) scoring above this is doubtful: acted on only if Sentinel understands it itself,
 # never sent to Claude. Room talk got answered ("I don't want to get in the candy box", 0.42, 2026-11-03), while
@@ -182,7 +184,9 @@ class BargeIn:
 
     def __init__(self, noise: float, seconds: float = CHUNK / RATE, tv: bool = False) -> None:
         self.noise = noise
-        self.factor, self.need = (BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS) if tv else (BARGE_IN_FACTOR, BARGE_IN_CHUNKS)
+        self.factor, self.need, window = (BARGE_IN_TV_FACTOR, BARGE_IN_TV_CHUNKS, BARGE_IN_TV_WINDOW) if tv else \
+            (BARGE_IN_FACTOR, BARGE_IN_CHUNKS, BARGE_IN_WINDOW)
+        self.recent: "collections.deque" = collections.deque(maxlen=window)  # (loud or not, the last few chunks)
         self.seconds = seconds
         self.elapsed = 0.0
         self.levels: List[float] = []  # what was heard while speaking that wasn't someone talking: the echo
@@ -201,11 +205,11 @@ class BargeIn:
             return False
         bar = max(self.noise * self.factor, self.echo() * BARGE_IN_ECHO, BARGE_IN_FLOOR)
         self.loudest = max(self.loudest, level)
-        if level >= bar:  # (someone talking: kept out of the echo level, or it would rise above their voice)
-            self.run += 1
-        else:
-            self.run = 0
+        loud = level >= bar
+        self.recent.append(loud)
+        if not loud:  # (someone talking is kept out of the echo level, or it would rise above their voice)
             self.levels.append(level)
+        self.run = sum(self.recent)
         return self.run >= self.need
 
 
