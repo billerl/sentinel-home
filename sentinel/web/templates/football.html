@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Football</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/football.css?v={{ boot_id }}">
+</head>
+<body>
+  <!-- Drawn by football.js from /api/football: the live field tracker, or the matchup screen before and after a game -->
+  <div id="screen">
+    <div class="layer gridbg"></div>
+    <div class="layer" id="live"></div>
+    <div class="layer hidden" id="matchup"></div>
+    <div class="layer" id="flash"></div>
+    <div class="status" id="status"></div>
+  </div>
+  <script src="/static/football.js?v={{ boot_id }}"></script>
+</body>
+</html>

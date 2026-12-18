@@ -255,6 +255,11 @@ class Engine:
         self.weather = WeatherService(self.settings, os.path.join(VIDEO_DIR, "weather_cache.json"))
         from sentinel.engine.sports import Scores
         self.scores = Scores(self.settings)  # live football scores on the camera screens (sports_teams)
+        from sentinel.engine.football import Football
+
+        # the /football screen for a TV or projector: the same teams' games play by play on a drawn field
+        self.football = Football(lambda: self.settings.get("sports_teams"),
+                                 helmet_dir=os.path.join(VIDEO_DIR, "football", "helmets"))
         from sentinel.engine.cars import Cars
 
         self.cars = Cars(  # the Vehicles page, "whose car is this?" / "Wrong car?" and the driveway's arrive/leave
@@ -1754,6 +1759,12 @@ class Engine:
             return "the dice game", "#map=game"  # the family dice game's TV page (settings games_url)
         if DARTS_WORDS.match(words.strip()) and str(self.settings.get("darts_url") or "").strip():
             return "the darts scoreboard", "#map=darts"  # the darts scorer's TV page (settings darts_url)
+        from sentinel.engine import football
+
+        if football.SHOW_WORDS.match(words.strip()):  # "show the Browns game on the TV": the /football screen
+            team = football.team_from_words(words)
+            return ("the " + football.NICKNAMES[team] + " game" if team else "the football game"), \
+                "#map=football" + ("_" + team.lower() if team else "")
         name = re.sub(r"\s+", " ", re.sub(r"\bcam(?:era)?s?\b", "", words.lower())).strip()
         if not name or self.frame_broker is None:
             return self.family.map_lookup(words, bare=True) if name else None

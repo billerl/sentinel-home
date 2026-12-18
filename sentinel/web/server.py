@@ -23,7 +23,7 @@ from sentinel.web.frame_broker import FrameBroker
 BIND_RETRY_SECONDS = 10.0  # a listener whose address can't be bound yet (network not up) tries again this often
 from sentinel.web.routes import things  # noqa: E402  (the Things page: where things are kept)
 from sentinel.web.routes import offline  # noqa: E402  (the Offline helper + the offline library)
-from sentinel.web.routes import (cameras, family, house, live, mesh, notes, photos, printer3d, printing, recipes, recordings,
+from sentinel.web.routes import (cameras, family, football, house, live, mesh, notes, photos, printer3d, printing, recipes, recordings,
                                  routines, sensors, settings, signin, spotify, switches, talk, vehicles)
 from sentinel.web.routes.signin import _from_this_home, _home_nets  # noqa: F401  (tests use them here)
 
@@ -114,6 +114,7 @@ def _register_static_types() -> None:
     import mimetypes
 
     mimetypes.add_type("application/manifest+json", ".webmanifest")  # not in every system table
+    mimetypes.add_type("font/ttf", ".ttf")  # (the football screen's font, static/fonts)
 
 
 def _static_dir() -> str:
@@ -232,7 +233,7 @@ class WebServer:
         ctx.tailscale_base = next((f"http://{h}:{port}" for h in bind_hosts if _tailscale_address(h)), None)
         signin.register(app, ctx, home_base)
         roles.install(app, ctx)  # every route's minimum role, checked before the route runs
-        for area in (things, offline, live, family, mesh, notes, photos, printing, printer3d, recipes, spotify, switches, sensors, house, routines,
+        for area in (things, offline, live, family, football, mesh, notes, photos, printing, printer3d, recipes, spotify, switches, sensors, house, routines,
                      cameras, vehicles, settings, recordings, talk):
             area.register(app, ctx)
 

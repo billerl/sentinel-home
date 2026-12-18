@@ -70,6 +70,7 @@ sentinel-home/                         # repository root
     │   ├── timeline.py                # Family timeline: positions -> stops + drives for one day
     │   ├── weather.py                 # Weather tile data (Open-Meteo, server-side, cached 10 min)
     │   ├── sports.py                  # Live NFL scores for the camera screens' score bar (ESPN scoreboard, sports_teams)
+    │   ├── football.py                # The /football screen: a followed team's game play by play (ESPN summary JSON)
     │   ├── moon.py                    # The weather tile's moon: tonight's phase and whether it's up (math only)
     │   ├── weather_alerts.py          # Severe weather warnings (National Weather Service): voice, Telegram, banner
     │   ├── packages.py                # Package alerts: something left at a door camera after a visit
@@ -124,7 +125,7 @@ sentinel-home/                         # repository root
     │   ├── routes/                    # Pages + API, one module per area, each with register(app, ctx):
     │   │                              #   signin, live, cameras, recordings, family, vehicles, switches (+ TV
     │   │                              #   remote), spotify, sensors, house, routines, settings, mesh, recipes, notes, photos, printing, printer3d, talk,
-    │   │                              #   things (Sortify), offline (Offline helper + the /library pages, passed through from kiwix-serve)
+    │   │                              #   things (Sortify), football (the TV/projector game screen + helmet pictures), offline (Offline helper + the /library pages, passed through from kiwix-serve)
     │   ├── auth.py                    # Bcrypt login, sessions (saved as hashes in .web_sessions.json),
     │   │                              #   lockout / backoff, QR sign-in pairing for TVs
     │   ├── frame_broker.py            # Latest frame per camera; opaque ids; lazy JPEG encoding
@@ -137,6 +138,8 @@ sentinel-home/                         # repository root
     │   │                              #   flyby.js + flyby.css = TVs: a plane passing over the house flies across the screen
     │   │                              #   talk.js = the home page's 🎙️ Talk button (phone mic -> Jarvis)
     │   │                              #   hear.js = the home page's 🔔 Hear alerts switch (alerts read out in the browser)
+    │   │                              #   football.js + football.css = the /football screen (Chrome 56-safe), fonts/ =
+    │   │                              #   Barlow Condensed (SIL OFL, OFL-BarlowCondensed.txt)
     │   │                              #   roles.css = hides what the signed-in role can't use (data-min on elements)
     │   └── templates/                 # login (+ QR), pair (phone approves a TV), home (`/`: weather, who's home,
     │                                  #   page tiles, switches), grid (`/live`: cameras + weather/clock +

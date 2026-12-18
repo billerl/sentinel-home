@@ -67,7 +67,9 @@ ACCESS: Dict[str, Rule] = {
 
     # ---- guest: live cameras, switches, the lost-dog page, recordings from the day their pass began
     "index": GUEST, "api_home_layout": GUEST, "live_page": GUEST, "api_cameras": GUEST, "api_slow": GUEST, "api_me": GUEST,
-    "api_weather": GUEST, "api_weather_alerts": GUEST, "api_scores": GUEST, "snapshot": GUEST, "stream": GUEST,
+    "api_weather": GUEST, "api_weather_alerts": GUEST, "api_scores": GUEST,
+    "football_page": GUEST, "api_football": GUEST, "football_helmet": GUEST,  # (the TV football screen)
+    "snapshot": GUEST, "stream": GUEST,
     "api_recordings": GUEST, "recording_video": GUEST,
     "api_switches": GUEST, "api_switches_set": GUEST,
     "lost_page": GUEST, "api_lost": GUEST, "api_lost_action": GUEST, "map_tile": GUEST, "person_photo": GUEST,

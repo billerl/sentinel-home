@@ -165,6 +165,22 @@ Use this file as continuity across chats. At the **start** of a new session, ask
     (30 s while a followed game is on or within 30 min of kickoff, else 10 min; failures retried after 2 min);
     finals stay 30 min. grid.html `#scores` above `#music` (flex: none, layoutGrid re-run on show/hide), polled
     every 15 s; hidden on phones. Added 2026-12-06 from a voice note (Browns + Packers).
+  - Football screen (`/football`, `sentinel/engine/football.py` + `routes/football.py`, static football.js/.css;
+    GUEST; Home tile 🏈; voice "show the Browns game on the TV" -> `#map=football[_<abbr>]` framed by grid.js): the
+    same `sports_teams`, drawn for a TV or projector on a fixed 1920x1080 stage scaled to the window. Before kickoff
+    a matchup screen (helmets facing each other, countdown, venue, TV network); during the game a tilted 3D field
+    (CSS perspective; labels placed from projected marker divs) with line of scrimmage, first-down line, the
+    drive's plays and the last play animated by kind (`play_kind`: run, scramble zig-zag, pass arc, incomplete X,
+    sack in red, kicks, penalty flag...), touchdown/field goal/turnover full-screen moments (from score changes,
+    so a missed poll still shows), the other followed game small in a corner; after it the final. Data: ESPN's
+    public scoreboard (10 s while a followed game is on, else 5 min) + summary per game (6 s live, 1 h final),
+    fetched server-side only while a screen asks, stale copy up to 15 min if ESPN fails. Field position `u` =
+    yards from the away goal line (away attacks right): ytez for a home-team spot, 100 - ytez for an away one.
+    `?replay=<ESPN id>[&step=N][&speed=s]` steps through a finished game (arrows/space) to try it between games.
+    Helmet pictures are the install's own (team logos are trademarks): `recorded_videos/football/helmets/
+    <abbr>.png` (facing right) + `<abbr>_left.png` (facing left, lettered logos copied back unflipped),
+    served by `/football/helmet/<abbr>[_left].png`; missing ones are drawn as a plain helmet in team colours.
+    Built 2026-12-18 for the user's projector idea.
   - Weather tile (`sentinel/engine/weather.py`, settings `weather_location`/`weather_units`, `/api/weather`):
     Open-Meteo, free/no key, server-side, 10-min cache; shown only in a grid cell that would be empty.
     `/api/weather` also carries `inside` (the BroadLink RM4's thermometer via `HeaterControl.inside()`, in the

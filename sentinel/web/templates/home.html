@@ -142,6 +142,8 @@
         <span class="ic">🧭</span><span class="t">Offline helper</span><span class="s">Ask with no internet: first aid, plants, Wikipedia</span></a>
       <a data-key="photos" class="tile" href="{{ photos_url or url_for('photos_page') }}" data-min="user">
         <span class="ic">🖼️</span><span class="t">Photos</span><span class="s">{% if photos_url %}Opens over Tailscale (turn the app on if it doesn't load){% else %}The family's photos, and your own albums{% endif %}</span></a>
+      <a data-key="football" class="tile" href="{{ url_for('football_page') }}" data-min="guest">
+        <span class="ic">🏈</span><span class="t">Football</span><span class="s">Your teams' games play by play, for a TV or projector</span></a>
       {% if games_url %}<a data-key="games" class="tile" href="{{ games_url }}" data-min="user">
         <span class="ic">🎲</span><span class="t">Dice game</span><span class="s">Yahtzee on everyone's phone: shake to roll</span></a>{% endif %}
       {% if darts_url %}<a data-key="darts" class="tile" href="{{ darts_url }}" data-min="user">
