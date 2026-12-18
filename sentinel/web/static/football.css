@@ -144,8 +144,8 @@ svg.posts { position: absolute; left: 0; top: 0; z-index: 5; overflow: visible; 
 .mhalf.l { left: 0; } .mhalf.r { right: 0; }
 .mframe { position: absolute; top: 70px; height: 940px; width: 860px; border: 4px solid; border-radius: 26px; }
 .mframe.l { left: 40px; } .mframe.r { right: 40px; }
-.mhel { position: absolute; top: 230px; width: 700px; z-index: 3; }
-.mhel.l { left: 150px; } .mhel.r { right: 150px; }
+.mhel { position: absolute; top: 200px; width: 660px; z-index: 3; }
+.mhel.l { left: 170px; } .mhel.r { right: 170px; }
 .mvs { position: absolute; left: 860px; top: 400px; width: 200px; text-align: center; font-size: 150px; font-weight: 900; font-style: italic;
        z-index: 4; text-shadow: 0 0 30px #fff, 0 0 60px rgba(255,255,255,.6); }
 .bolt { position: absolute; left: 955px; top: 60px; width: 10px; height: 960px; z-index: 2;

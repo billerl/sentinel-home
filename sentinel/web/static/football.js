@@ -8,6 +8,7 @@
   "use strict";
   var W = 1920, H = 1080, FW = 1600, FH = 560, GL = 133.33, P = 13.333;  // field: 120 "yards" of 13.333 px
   var LIVE_POLL = 5000, IDLE_POLL = 60000;
+  var TOKEN_FOOT = .65;  // where the small field helmet stands: this far down its picture (512 x 460, bottom included)
   var screen = document.getElementById("screen"), live = document.getElementById("live"),
       matchup = document.getElementById("matchup"), flashEl = document.getElementById("flash"),
       statusEl = document.getElementById("status");
@@ -66,7 +67,10 @@
     while (lum(c) < 0.3) c = mix(c, 0.2);
     return c;
   }
-  function helmetSrc(abbr, left) { return "/football/helmet/" + String(abbr || "").toLowerCase() + (left ? "_left" : "") + ".png"; }
+  var HELMETS_V = 2;  // (pictures are kept a day by browsers: raise this when the helmet pictures change)
+  function helmetSrc(abbr, left) {
+    return "/football/helmet/" + String(abbr || "").toLowerCase() + (left ? "_left" : "") + ".png?v=" + HELMETS_V;
+  }
   // No picture of this team's helmet: a plain one drawn in its colours (facing right, or mirrored for the left)
   function drawnHelmet(team, left) {
     var c = css(rgb(team.color)), s = css(rgb(team.alt));
@@ -312,8 +316,8 @@
       var img = el("img", "token", tk);
       helmetImg(img, team || v.away, dirOf(v.possession) < 0);
       img.style.filter = img.style.webkitFilter = "drop-shadow(0 0 14px #fff) drop-shadow(0 0 30px " + css(glow(team || v.away)) + ")";
-      img.onload = function () { place(tk, proj(ball, tz), [.5, .78]); };
-      place(tk, proj(ball, tz), [.5, .78]);
+      img.onload = function () { place(tk, proj(ball, tz), [.5, TOKEN_FOOT]); };
+      place(tk, proj(ball, tz), [.5, TOKEN_FOOT]);
     }
     if (last && (KIND[last.kind] || KIND.other)[0]) callout(v, last);
     if (pts.length > 1 && v.possession === drive.side) {
@@ -417,7 +421,7 @@
       if (!airborne(p)) {
         [t.line, t.glowP].forEach(function (l) { l.setAttribute("stroke-dashoffset", len * (1 - ease)); });
         var pt = t.line.getPointAtLength ? t.line.getPointAtLength(len * ease) : {x: X(path[0][0]), y: path[0][1]};
-        place(wrap, proj((pt.x - GL) / P, pt.y), [.5, .78]);
+        place(wrap, proj((pt.x - GL) / P, pt.y), [.5, TOKEN_FOOT]);
       } else {
         var x = a[0] + (e[0] - a[0]) * ease, y = a[1] + (e[1] - a[1]) * ease - Math.sin(Math.PI * ease) * arcH;
         place(wrap, [x, y], [.5, .5]);
