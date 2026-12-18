@@ -301,7 +301,7 @@
         var gu = fd + dirOf(v.possession) * 5.5;  // (near a goal line: behind the ball instead)
         if (gu < 6 || gu > 94) gu = ball - dirOf(v.possession) * 6;
         if (v.distance) ov("gain", proj(gu, 215),
-          (dirOf(v.possession) > 0 ? "◀ " : "") + v.distance + " YDS" + (dirOf(v.possession) > 0 ? "" : " ▶") + "<small>TO GAIN</small>", [.5, .5]);
+          (dirOf(v.possession) < 0 ? "◀ " : "") + v.distance + " YDS" + (dirOf(v.possession) > 0 ? " ▶" : "") + "<small>TO GAIN</small>", [.5, .5]);
       }
       var team = offenseTeam(v, {team: v.possession}), tz = pts.length ? pts[pts.length - 1][1] : 280;
       var tk = ov("token-wrap", proj(ball, tz), "");
