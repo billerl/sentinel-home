@@ -177,7 +177,7 @@ Use this file as continuity across chats. At the **start** of a new session, ask
     min of each other and less than 3 h away): `/football` without `?team=` splits into two iframes
     (`?team=X&embed=1`, side by side; a tap on a half = that game full screen); `?view=both` / "show both games on
     the TV" (`#map=football_both`) splits whenever two followed games are listed. Data: ESPN's
-    public scoreboard (10 s while a followed game is on, else 5 min) + summary per game (6 s live, 1 h final),
+    public scoreboard (5 s while a followed game is on or within 15 min of kickoff, else 5 min; gzip) + summary per game (3 s live, 1 h final; page polls every 2.5 s live),
     fetched server-side only while a screen asks, stale copy up to 15 min if ESPN fails. Field position `u` =
     yards from the away goal line (away attacks right): ytez for a home-team spot, 100 - ytez for an away one.
     `?replay=<ESPN id>[&step=N][&speed=s]` steps through a finished game (arrows/space) to try it between games.

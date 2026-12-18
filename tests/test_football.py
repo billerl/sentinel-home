@@ -215,6 +215,40 @@ class TestPlays(unittest.TestCase):
             fb.view()
 
 
+class TestFreshness(unittest.TestCase):
+    def test_kickoff_watched_closely(self):
+        # hours before kickoff the scoreboard is fetched every few minutes; in the last 15 minutes every few seconds
+        t = [NOW]
+        fb, fake = make([event("5", "CLE", "NYG", "pre", start=NOW + 3 * 3600)], clock=lambda: t[0])
+        fb.view(); t[0] += 30; fb.view()
+        self.assertEqual(len(fake.calls), 1)
+        fb, fake = make([event("5", "CLE", "NYG", "pre", start=NOW + 600)], clock=lambda: t[0])
+        t[0] = NOW
+        fb.view(); t[0] += 6; fb.view()
+        self.assertEqual(len(fake.calls), 2)
+
+    def test_compressed_download(self):
+        import gzip
+        import json
+        from unittest import mock
+
+        class Answer:
+            headers = {"Content-Encoding": "gzip"}
+
+            def read(self, n):
+                return gzip.compress(json.dumps({"ok": 1}).encode())
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch("urllib.request.urlopen", return_value=Answer()) as op:
+            self.assertEqual(Football._http_json(SCOREBOARD), {"ok": 1})
+        self.assertEqual(op.call_args[0][0].get_header("Accept-encoding"), "gzip")
+
+
 class TestHelmets(unittest.TestCase):
     def test_files(self):
         with tempfile.TemporaryDirectory() as d:

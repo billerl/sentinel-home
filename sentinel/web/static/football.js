@@ -7,7 +7,7 @@
 (function () {
   "use strict";
   var W = 1920, H = 1080, FW = 1600, FH = 560, GL = 133.33, P = 13.333;  // field: 120 "yards" of 13.333 px
-  var LIVE_POLL = 5000, IDLE_POLL = 60000;
+  var LIVE_POLL = 2500, IDLE_POLL = 60000, KICKOFF_POLL = 5000, KICKOFF_SOON = 15 * 60 * 1000;
   var TOKEN_FOOT = .65;  // where the small field helmet stands: this far down its picture (512 x 460, bottom included)
   var screen = document.getElementById("screen"), live = document.getElementById("live"),
       matchup = document.getElementById("matchup"), flashEl = document.getElementById("flash"),
@@ -649,7 +649,9 @@
       }, Math.max(speed, busyUntil - Date.now() + 1500));
       return;
     }
-    var wait = split ? 30000 : v && v.state === "in" ? Math.max(LIVE_POLL, busyUntil - Date.now()) : IDLE_POLL;
+    var soon = v && v.state === "pre" && v.start && new Date(v.start).getTime() - Date.now() < KICKOFF_SOON;
+    var wait = split ? 30000 : v && v.state === "in" ? Math.max(LIVE_POLL, busyUntil - Date.now()) :
+      soon ? KICKOFF_POLL : IDLE_POLL;
     pollTimer = setTimeout(poll, wait);  // (while split, the halves fetch their own games; this only checks it still should)
   }
   document.addEventListener("keydown", function (e) {

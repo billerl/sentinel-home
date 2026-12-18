@@ -8,6 +8,7 @@ goal line: the away team defends the left end zone and attacks to the right, the
 the page draws it ("away @ home", away on the left).
 """
 
+import gzip
 import json
 import os
 import re
@@ -20,8 +21,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
 SUMMARY = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event={}"
 USER_AGENT = "sentinel-home"  # (generic, like sports.py: nothing about this install)
-LIVE_TTL = 6.0  # a game being played: the play-by-play changes every ~40 s, the clock every second
-SCOREBOARD_LIVE_TTL = 10.0
+LIVE_TTL = 3.0  # a game being played: a new play every ~40 s, shown within seconds (ESPN's own cache: ~1-7 s)
+SCOREBOARD_LIVE_TTL = 5.0  # the clock, score and timeouts while a followed game is on (or about to kick off)
+KICKOFF_WATCH = 15 * 60  # from this long before a followed game's kickoff, watch for it starting as if live
 IDLE_TTL = 300.0  # nothing live: kickoff times and finals barely change
 FINAL_TTL = 3600.0
 STALE_OK = 900.0  # ESPN unreachable: an older answer is still better than nothing for this long
@@ -142,9 +144,14 @@ class Football:
 
     @staticmethod
     def _http_json(url: str) -> Any:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        # compressed: a game's summary is ~570 KB as plain JSON, ~55 KB gzipped (fetched every few seconds live)
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json",
+                                                   "Accept-Encoding": "gzip"})
         with urllib.request.urlopen(req, timeout=8) as r:
-            return json.loads(r.read(16 << 20))
+            body = r.read(16 << 20)
+            if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                body = gzip.decompress(body)
+            return json.loads(body)
 
     def _fetch(self, url: str, ttl: float) -> Any:
         now = self._clock()
@@ -169,7 +176,10 @@ class Football:
     def _games(self) -> List[Dict[str, Any]]:
         data = self._fetch(SCOREBOARD, SCOREBOARD_LIVE_TTL if self._live else IDLE_TTL) or {}
         games = [g for g in (self._brief(e) for e in data.get("events") or []) if g]
-        self._live = any(g["state"] == "in" and set(g["abbrs"]) & set(self.teams()) for g in games)
+        now, mine = self._clock(), set(self.teams())
+        self._live = any(set(g["abbrs"]) & mine and (g["state"] == "in" or g["state"] == "pre" and
+                                                        (_when(g["date"]) or now + 1e9) - now < KICKOFF_WATCH)
+                         for g in games)  # (a game about to start: notice the kickoff within seconds, not minutes)
         return games
 
     @staticmethod
