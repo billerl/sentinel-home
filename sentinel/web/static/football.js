@@ -1,7 +1,9 @@
 // The football screen (/football): the followed teams' NFL games from /api/football (sentinel/engine/football.py),
 // drawn on a fixed 1920x1080 screen scaled to the window. ES5 only: the Samsung TV's browser is Chrome 56.
-// Address options: ?team=GB (that team's game), ?replay=<ESPN game id>[&step=N][&speed=7] (step through a finished
-// game, to try the screen out; arrow keys step, space pauses).
+// Address options: ?team=GB (that team's game), ?view=both (two followed teams' games side by side; without either,
+// the screen splits by itself while both are played at the same time), ?replay=<ESPN game id>[&step=N][&speed=7]
+// (step through a finished game, to try the screen out; arrow keys step, space pauses). &embed=1 = one half of the
+// split screen (no corner box; a tap shows that game full screen).
 (function () {
   "use strict";
   var W = 1920, H = 1080, FW = 1600, FH = 560, GL = 133.33, P = 13.333;  // field: 120 "yards" of 13.333 px
@@ -17,6 +19,8 @@
   var replay = /^\d+$/.test(args.replay || "") ? args.replay : "";
   var step = replay ? Number(args.step || 0) : null, paused = false;
   var speed = Math.max(2, Number(args.speed || 7)) * 1000;
+  var embed = args.embed === "1", wantBoth = args.view === "both", split = null;
+  var SAME_SLOT = 30 * 60 * 1000, SPLIT_EARLY = 3 * 3600 * 1000;  // kickoffs this close = played together
   var scale = 1, built = null, view = null, lastId = null, lastScores = null, otherScores = {}, busyUntil = 0;
   var pollTimer = null, NS = "http://www.w3.org/2000/svg";
 
@@ -63,14 +67,14 @@
     return c;
   }
   function helmetSrc(abbr, left) { return "/football/helmet/" + String(abbr || "").toLowerCase() + (left ? "_left" : "") + ".png"; }
-  // No picture of this team's helmet: a plain one drawn in its colours (facing right; flipped by CSS for the left)
+  // No picture of this team's helmet: a plain one drawn in its colours (facing right, or mirrored for the left)
   function drawnHelmet(team, left) {
     var c = css(rgb(team.color)), s = css(rgb(team.alt));
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 240"><defs><radialGradient id="g" cx="38%" cy="30%" r="80%">' +
       '<stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>' +
-      '<path d="M30,160 C20,78 92,16 172,16 C244,16 288,68 290,128 C291,142 282,150 268,150 L242,150 C233,150 227,156 225,165 L219,192 ' +
-      'C216,203 207,210 196,210 L96,210 C60,210 36,192 30,160 Z" fill="' + c + '"/>'.replace("<path", (left ? '<g transform="translate(330,0) scale(-1,1)">' : "<g>") + "<path") +
+      (left ? '<g transform="translate(330,0) scale(-1,1)">' : "<g>") + '<path d="M30,160 C20,78 92,16 172,16 C244,16 288,68 290,128 C291,142 282,150 268,150 L242,150 C233,150 227,156 225,165 L219,192 ' +
+      'C216,203 207,210 196,210 L96,210 C60,210 36,192 30,160 Z" fill="' + c + '"/>' +
       '<path d="M36,120 C60,50 120,20 172,20 C232,20 272,58 286,110" fill="none" stroke="' + s + '" stroke-width="18"/>' +
       '<path d="M30,160 C20,78 92,16 172,16 C244,16 288,68 290,128 C291,142 282,150 268,150 L242,150 C233,150 227,156 225,165 L219,192 ' +
       'C216,203 207,210 196,210 L96,210 C60,210 36,192 30,160 Z" fill="url(#g)"/><circle cx="150" cy="150" r="11" fill="#000" opacity=".6"/>' +
@@ -462,27 +466,77 @@
   }
 
   // ------------------------------------------------------------ the other followed game, small in the corner
-  function minis(v) {
-    var box = built ? built.minis : null, list = (v.others || []).slice(0, 2);
+  function kickoffText(iso) {
+    var when = iso ? new Date(iso) : null;
+    return when && !isNaN(when.getTime()) ? when.toLocaleDateString("en-US", {weekday: "short"}).toUpperCase() + " " +
+      when.toLocaleTimeString("en-US", {hour: "numeric", minute: "2-digit"}) : "";
+  }
+  function followedIn(g) {  // the followed team playing in a game (settings order)
+    return (view && view.followed || []).filter(function (a) { return g && g.away && (a === g.away.abbr || a === g.home.abbr); })[0] || "";
+  }
+  function minis(v, box) {
+    var list = embed ? [] : (v.others || []).slice(0, 2);
     if (box) box.innerHTML = "";
     list.forEach(function (o) {
       var key = o.event, before = otherScores[key];
       otherScores[key] = [o.away.score || 0, o.home.score || 0];
       if (before && v.state === "in" && Date.now() > busyUntil) {
         var up = otherScores[key][0] - before[0] >= 6 ? o.away : otherScores[key][1] - before[1] >= 6 ? o.home : null;
-        if (up) flash({abbr: up.abbr, color: "#" + (up.color || "777777"), alt: "#999999"}, "TOUCHDOWN",
+        if (up) flash({abbr: up.abbr, color: up.color, alt: "#999999"}, "TOUCHDOWN",
           up.abbr + "   ·   " + o.away.abbr + " " + (o.away.score || 0) + " – " + o.home.abbr + " " + (o.home.score || 0), true, 5000);
       }
       if (!box) return;
+      var pre = o.state === "pre";
       var m = el("div", "mini", box, ["away", "home"].map(function (s) {
-        return '<div class="row"><span><i style="background:' + css(glow({color: "#" + (o[s].color || "777777")})) + '"></i>' +
-          esc(o[s].abbr) + "</span><span>" + esc(o[s].score == null ? "" : o[s].score) + "</span></div>";
-      }).join("") + '<div class="st">' + esc(String(o.detail || "").toUpperCase()) + "</div>");
-      m.onclick = function () {
-        var t = (v.followed || []).filter(function (a) { return a === o.away.abbr || a === o.home.abbr; })[0];
-        if (t) location.search = "?team=" + t;
-      };
+        return '<div class="row"><span><i style="background:' + css(glow({color: o[s].color})) + '"></i>' +
+          esc(o[s].abbr) + "</span><span>" + esc(pre || o[s].score == null ? "" : o[s].score) + "</span></div>";
+      }).join("") + '<div class="st">' + esc(pre ? kickoffText(o.start) || String(o.detail || "").toUpperCase() :
+        String(o.detail || "").toUpperCase()) + "</div>");
+      m.onclick = function () { var t = followedIn(o); if (t) location.search = "?team=" + t; };
     });
+    if (box && list.length && !replay && v.state !== "none") {  // the split screen, by tap
+      var both = el("div", "mini both", box, "BOTH GAMES");
+      both.onclick = function () { location.search = "?view=both"; };
+    }
+  }
+
+  // ------------------------------------------------------------ two games side by side
+  function splitPair(v) {
+    // [left team, right team] when this screen should show two games at once, else null
+    if (embed || replay || args.team || !v || !v.away || v.state === "error") return null;
+    var mine = followedIn(v), now = v.now ? v.now * 1000 : Date.now(), t0 = new Date(v.start || 0).getTime();
+    var o = (v.others || []).filter(function (g) {
+      if (!followedIn(g) || followedIn(g) === mine) return false;
+      if (wantBoth) return true;
+      if (v.state === "in" && g.state === "in") return true;
+      var t1 = new Date(g.start || 0).getTime();  // (or both about to kick off together)
+      return v.state !== "post" && g.state !== "post" && t0 && t1 && Math.abs(t0 - t1) <= SAME_SLOT &&
+        Math.min(t0, t1) - now <= SPLIT_EARLY;
+    })[0];
+    if (!o || !mine) return null;
+    var f = v.followed || [], pair = [mine, followedIn(o)];
+    return f.indexOf(pair[0]) <= f.indexOf(pair[1]) ? pair : [pair[1], pair[0]];
+  }
+  function enterSplit(pair) {
+    var key = pair.join(",");
+    if (split && split.key === key) return;
+    leaveSplit();
+    screen.style.display = "none";
+    var box = el("div", "split", document.body);
+    pair.forEach(function (t, i) {
+      var f = el("iframe", "half " + (i ? "r" : "l"), box);
+      f.setAttribute("frameborder", "0"); f.setAttribute("scrolling", "no");
+      f.src = "/football?team=" + encodeURIComponent(t) + "&embed=1";
+    });
+    el("div", "divider", box);
+    split = {key: key, box: box};
+    built = null; lastId = null;
+  }
+  function leaveSplit() {
+    if (!split) return;
+    split.box.parentNode.removeChild(split.box);
+    split = null;
+    screen.style.display = "";
   }
 
   // ------------------------------------------------------------ before and after a game
@@ -543,16 +597,20 @@
     view = v;
     statusEl.textContent = v.state === "error" ? "Can't reach the scores right now (" + (v.error || "") + ")" : "";
     if (v.state === "error") { view = prev; return; }
+    var pair = splitPair(v);
+    if (pair) { enterSplit(pair); return; }
+    leaveSplit();
     if (v.state !== "in") {
       lastId = null; lastScores = null;
       showMatchup(v);
+      if (v.state !== "none") minis(v, el("div", "minis-top", matchup));
       return;
     }
     matchup.classList.add("hidden"); live.classList.remove("hidden");
     var fresh = !built || built.event !== v.event;
     if (fresh) build(v);
     header(v);
-    minis(v);
+    minis(v, built.minis);
     var p = v.last;
     var isNew = p && lastId !== null && p.id !== lastId && !fresh && prev && prev.state === "in";
     lastId = p ? p.id : null;
@@ -587,13 +645,24 @@
       }, Math.max(speed, busyUntil - Date.now() + 1500));
       return;
     }
-    pollTimer = setTimeout(poll, v && v.state === "in" ? Math.max(LIVE_POLL, busyUntil - Date.now()) : IDLE_POLL);
+    var wait = split ? 30000 : v && v.state === "in" ? Math.max(LIVE_POLL, busyUntil - Date.now()) : IDLE_POLL;
+    pollTimer = setTimeout(poll, wait);  // (while split, the halves fetch their own games; this only checks it still should)
   }
   document.addEventListener("keydown", function (e) {
+    if (!replay && !embed && (e.keyCode === 37 || e.keyCode === 39)) {  // arrows: the other followed game
+      var o = view && (view.others || [])[0], t = o ? followedIn(o) : "";
+      if (split) t = split.key.split(",")[e.keyCode === 37 ? 0 : 1];
+      if (t) location.search = "?team=" + t;
+      return;
+    }
     if (!replay) return;
     if (e.keyCode === 39) { step += 1; poll(); }
     else if (e.keyCode === 37) { step = Math.max(0, step - 1); lastId = null; poll(); }
     else if (e.keyCode === 32) { paused = !paused; statusEl.textContent = paused ? "PAUSED" : ""; }
+  });
+  if (embed) document.addEventListener("click", function () {  // one half of the split screen: that game full screen
+    // (the parent = the split page, itself maybe in the TV page's frame: never the TV page itself)
+    if (args.team) window.parent.location.href = "/football?team=" + encodeURIComponent(args.team);
   });
   fit();
   poll();

@@ -172,7 +172,11 @@ Use this file as continuity across chats. At the **start** of a new session, ask
     (CSS perspective; labels placed from projected marker divs) with line of scrimmage, first-down line, the
     drive's plays and the last play animated by kind (`play_kind`: run, scramble zig-zag, pass arc, incomplete X,
     sack in red, kicks, penalty flag...), touchdown/field goal/turnover full-screen moments (from score changes,
-    so a missed poll still shows), the other followed game small in a corner; after it the final. Data: ESPN's
+    so a missed poll still shows), the other followed game small in a corner (also before kickoff; tap or the arrow
+    keys switch to it); after it the final. Two followed games played at once (both live, or kicking off within 30
+    min of each other and less than 3 h away): `/football` without `?team=` splits into two iframes
+    (`?team=X&embed=1`, side by side; a tap on a half = that game full screen); `?view=both` / "show both games on
+    the TV" (`#map=football_both`) splits whenever two followed games are listed. Data: ESPN's
     public scoreboard (10 s while a followed game is on, else 5 min) + summary per game (6 s live, 1 h final),
     fetched server-side only while a screen asks, stale copy up to 15 min if ESPN fails. Field position `u` =
     yards from the away goal line (away attacks right): ytez for a home-team spot, 100 - ytez for an away one.

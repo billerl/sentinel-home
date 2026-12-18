@@ -1762,6 +1762,8 @@ class Engine:
         from sentinel.engine import football
 
         if football.SHOW_WORDS.match(words.strip()):  # "show the Browns game on the TV": the /football screen
+            if football.both_from_words(words):  # "show both games on the TV": side by side
+                return "both football games", "#map=football_both"
             team = football.team_from_words(words)
             return ("the " + football.NICKNAMES[team] + " game" if team else "the football game"), \
                 "#map=football" + ("_" + team.lower() if team else "")

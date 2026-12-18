@@ -126,6 +126,18 @@ svg.posts { position: absolute; left: 0; top: 0; z-index: 5; overflow: visible; 
 .mini .row i { display: inline-block; width: 10px; height: 26px; margin-right: 10px; border-radius: 3px; vertical-align: middle; }
 .mini .st { font-size: 22px; font-weight: 700; letter-spacing: 2px; color: #9fe6ff; margin-top: 4px; }
 .mini + .mini { bottom: 170px; }
+.mini.both { width: 200px; text-align: center; font-size: 24px; font-weight: 800; letter-spacing: 3px; color: #9fe6ff; padding: 10px; }
+/* on the matchup screen: top right, inside the right-hand frame (above the helmet) */
+.minis-top .mini { top: 92px; right: 62px; bottom: auto; }
+.minis-top .mini.both { top: 92px; right: 340px; }
+
+/* ---------------- two games side by side (?view=both, or by itself when both are played at once) */
+.split { position: fixed; left: 0; top: 0; width: 100%; height: 100%; background: #02050a; }
+.split .half { position: absolute; top: 0; width: 50%; height: 100%; border: 0; background: #02050a; }
+.split .half.l { left: 0; } .split .half.r { left: 50%; }
+.split .divider { position: absolute; left: 50%; top: 22%; height: 56%; width: 4px; margin-left: -2px;
+  background: -webkit-linear-gradient(top, rgba(159,230,255,0), #9fe6ff, rgba(159,230,255,0));
+  background: linear-gradient(rgba(159,230,255,0), #9fe6ff, rgba(159,230,255,0)); box-shadow: 0 0 20px #9fe6ff; }
 
 /* ---------------- pre-game, final and "no game" screen */
 .mhalf { position: absolute; top: 0; height: 1080px; width: 960px; }

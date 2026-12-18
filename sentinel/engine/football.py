@@ -39,10 +39,19 @@ NICKNAMES = {
 _ALIASES = {"niners": "SF", "bucs": "TB", "pack": "GB", "commies": "WSH", "pats": "NE", "jags": "JAX", "skins": "WSH"}
 
 _TEAM = "|".join(sorted({n.lower() for n in NICKNAMES.values()} | set(_ALIASES), key=len, reverse=True))
-# "the football game", "the Browns game", "the score", "the NFL", "the game tracker" (what to show on a TV)
+# "the football game", "the Browns game", "the score", "the NFL", "the game tracker" (what to show on a TV);
+# "both games" = the split screen (two followed teams' games side by side)
 SHOW_WORDS = re.compile(r"^(?:the\s+)?(?:(?P<team>" + _TEAM + r")(?:'s)?\s+(?:game|score|football)|football(?:\s+game|"
-                        r"\s+score|\s+scores)?|nfl(?:\s+game)?|game|game\s+tracker|football\s+tracker|field\s+tracker)$",
+                        r"\s+score|\s+scores)?|nfl(?:\s+game)?|game|game\s+tracker|football\s+tracker|field\s+tracker|"
+                        r"(?P<both>both(?:\s+(?:the\s+)?(?:football|nfl))?\s+games|(?:the\s+)?two\s+(?:football\s+)?games|"
+                        r"football\s+games|games\s+side\s+by\s+side|split\s+screen))$",
                         re.IGNORECASE)
+
+
+def both_from_words(words: str) -> bool:
+    """'both games' / 'the two football games' / 'split screen': the two games side by side."""
+    m = SHOW_WORDS.match(words.strip())
+    return bool(m and m.group("both"))
 
 
 def team_from_words(words: str) -> str:
@@ -210,8 +219,10 @@ class Football:
             return out
         games = self._games()
         game = self._pick(games, team)
+        # the other followed games (small in the corner, tap to switch; side by side when played at the same time):
+        # this week's still to come, being played, or finished since yesterday
         others = [self._mini(g) for g in games if g is not game and set(g["abbrs"]) & set(followed)
-                  and (g["state"] == "in" or g["state"] == "post" and self._clock() - (_when(g["date"]) or 0) < RECENT_FINAL)]
+                  and (g["state"] in ("pre", "in") or g["state"] == "post" and self._clock() - (_when(g["date"]) or 0) < RECENT_FINAL)]
         if game is None:
             return {"state": "none", "followed": followed, "others": others, "next": None}
         if game["state"] == "pre":
@@ -222,6 +233,7 @@ class Football:
             if game["state"] == "in":
                 self._live_overrides(out, game["comp"])
         out["others"], out["followed"], out["replay"] = others, followed, False
+        out.setdefault("start", game["date"])  # (the page splits the screen for games kicking off together)
         return out
 
     @staticmethod
@@ -240,7 +252,7 @@ class Football:
 
     def _mini(self, g: Dict[str, Any]) -> Dict[str, Any]:
         teams = {c.get("homeAway"): self._team(c) for c in g["comp"].get("competitors") or []}
-        return {"event": g["id"], "state": g["state"], "detail": g["detail"],
+        return {"event": g["id"], "state": g["state"], "detail": g["detail"], "start": g["date"],
                 "away": {k: teams["away"][k] for k in ("abbr", "score", "color")},
                 "home": {k: teams["home"][k] for k in ("abbr", "score", "color")}}
 
@@ -367,7 +379,8 @@ class Football:
         abbr = str(abbr or "").upper()
         if abbr not in NICKNAMES or not self.helmet_dir:
             return None
-        path = os.path.join(self.helmet_dir, abbr.lower() + ("_left" if left else "") + ".png")
+        # (absolute: Flask's send_file reads a relative path from the web package's folder, not Sentinel's)
+        path = os.path.abspath(os.path.join(self.helmet_dir, abbr.lower() + ("_left" if left else "") + ".png"))
         return path if os.path.isfile(path) else None
 
 

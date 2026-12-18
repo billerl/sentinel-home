@@ -7,7 +7,8 @@ import tempfile
 import time
 import unittest
 
-from sentinel.engine.football import (SCOREBOARD, SHOW_WORDS, SUMMARY, Football, parse_teams, play_kind, team_from_words)
+from sentinel.engine.football import (SCOREBOARD, SHOW_WORDS, SUMMARY, Football, both_from_words, parse_teams, play_kind,
+                                      team_from_words)
 
 NOW = 1_800_000_000.0
 
@@ -96,6 +97,12 @@ class TestWords(unittest.TestCase):
             self.assertTrue(SHOW_WORDS.match(words), words)
         for words in ("front door", "dice game", "planes", "the weather"):
             self.assertFalse(SHOW_WORDS.match(words), words)
+        # "show both games on the TV": side by side
+        for words in ("both games", "both football games", "both the nfl games", "the two games", "split screen"):
+            self.assertTrue(both_from_words(words), words)
+            self.assertEqual(team_from_words(words), "", words)
+        for words in ("browns game", "the game", "football"):
+            self.assertFalse(both_from_words(words), words)
 
     def test_kinds(self):
         k = lambda t, text="", **kw: play_kind(dict({"type": {"text": t}, "text": text}, **kw))
@@ -139,6 +146,15 @@ class TestPick(unittest.TestCase):
         self.assertEqual(fb.view(team="packers")["home"]["abbr"], "GB")
         fb, _ = make([event("7", "DAL", "PHI", "in")])
         self.assertEqual(fb.view()["state"], "none")
+
+    def test_other_game_before_kickoff_listed(self):
+        # both teams' games still to come: the other one is in the corner (to switch to), with its kickoff time
+        fb, _ = make([event("5", "CLE", "NYG", "pre", start=NOW + 7200), event("6", "MIA", "GB", "pre", start=NOW + 7200),
+                      event("7", "DAL", "PHI", "pre", start=NOW + 7200)])
+        v = fb.view()
+        self.assertEqual((v["event"], v["start"]), ("5", iso(NOW + 7200)))
+        self.assertEqual([(o["event"], o["state"], o["start"]) for o in v["others"]], [("6", "pre", iso(NOW + 7200))])
+        self.assertEqual(fb.view(team="GB")["others"][0]["event"], "5")
 
     def test_old_final_not_preferred_over_next_game(self):
         fb, _ = make([event("8", "CLE", "NYG", "post", start=NOW - 3 * 86400),
@@ -208,6 +224,14 @@ class TestHelmets(unittest.TestCase):
             self.assertIsNone(fb.helmet("GB", False))
             self.assertIsNone(fb.helmet("../x", True))
             self.assertIsNone(Football(lambda: "").helmet("GB", True))
+
+    def test_relative_folder_gives_full_path(self):
+        # Flask's send_file reads a relative path from the web package's folder: the engine's folder is relative
+        with tempfile.TemporaryDirectory(dir=".") as d:
+            open(os.path.join(d, "gb.png"), "wb").close()
+            path = Football(lambda: "", get_json=lambda u: {}, helmet_dir=os.path.basename(d)).helmet("GB", False)
+            self.assertTrue(os.path.isabs(path), path)
+            self.assertEqual(path, os.path.abspath(os.path.join(d, "gb.png")))
 
 
 if __name__ == "__main__":
