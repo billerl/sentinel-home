@@ -66,6 +66,7 @@ class Family:
         self._lost_pinned: Dict[int, Tuple[float, float, float]] = {}  # lost pet -> last pin sent (ts, lat, lon)
         self._battery_lock = threading.Lock()
         self._battery_warned: Optional[Dict[str, int]] = None  # pet id -> lowest level warned about (from BATTERY_FILE)
+        self._quiet_limits: Dict[int, Tuple[float, float]] = {}  # person -> (how long their phone may be silent, when worked out)
 
     def location_question(self, text: str):
         from sentinel.engine.location import location_question
@@ -285,6 +286,8 @@ class Family:
         person = self.locations.authenticate(username, password)
         if person is None:
             return None
+        if not person.tracker:
+            self._phone_heard(person)
         changes = self.locations.record(person, payload) if isinstance(payload, dict) else []
         now = time.time()
         fix = self.locations.fix(person.id)
@@ -357,6 +360,58 @@ class Family:
                                lambda pid=person.id, place_id=place_id: "arrived" if (
                                    self.locations.fix(pid) or {}).get("place_id") == place_id else "left")
         return reply
+
+    def _phone_heard(self, person) -> None:
+        try:
+            warned = self.locations.note_heard(person.id)
+        except Exception as e:  # (bookkeeping: never in the way of the phone's own message)
+            app_logger.log("error", "phone_heard_failed", error_message=str(e)[:200], component="engine",
+                           action="location")
+            return
+        if warned is not None:
+            app_logger.log("info", "phone_back", person=person.name, quiet_s=round(time.time() - warned),
+                           component="engine", action="location")
+            if self.settings.get("location_alerts_enabled", True):
+                self._send_location_alert(f"📱 {person.name}'s phone is sending its location again.")
+
+    def _quiet_limit(self, person_id: int, now: float) -> float:
+        """The phone's quiet limit, worked out at most every 10 minutes (the TVs ask for the lights every 10 s)."""
+        limit, when = self._quiet_limits.get(person_id, (0.0, 0.0))
+        if now - when > 600:
+            limit = self.locations.quiet_limit(person_id, now)
+            self._quiet_limits[person_id] = (limit, now)
+        return limit
+
+    def quiet_since(self, person, now: Optional[float] = None) -> Optional[float]:
+        """When a family phone that has gone quiet for longer than its normal last sent anything; None if fine."""
+        if person.tracker or person.is_pet:
+            return None
+        now = time.time() if now is None else now
+        heard = self.locations.last_heard(person.id)
+        if heard is None:
+            return None  # (never shared: that's "not sharing", not quiet)
+        return heard["ts"] if now - heard["ts"] > self._quiet_limit(person.id, now) else None
+
+    def check_quiet_phones(self, now: Optional[float] = None) -> None:
+        """From the engine's tick (every few minutes): one Telegram when a phone goes quiet; one more when it's back."""
+        now = time.time() if now is None else now
+        for person in self.locations.people():
+            last = self.quiet_since(person, now)
+            if last is None or (self.locations.last_heard(person.id) or {}).get("warned") is not None:
+                continue
+            self.locations.mark_quiet(person.id, last, now)
+            hours = (now - last) / 3600
+            app_logger.log("info", "phone_quiet", person=person.name, quiet_h=round(hours, 1),
+                           limit_h=round(self._quiet_limit(person.id, now) / 3600, 1), component="engine",
+                           action="location")
+            if not self.settings.get("location_alerts_enabled", True):
+                continue
+            name = person.name
+            self._send_location_alert(
+                f"📵 {name}'s phone hasn't sent its location since {_day_time(last)} ({round(hours)} hours). Until it "
+                f"does, Sentinel can't tell when {name} leaves or gets home. On {name}'s phone: open OwnTracks, and in "
+                f"the phone's settings let it use location all the time and run in the background (battery saver off "
+                f"for it).")
 
     def _battery_file(self) -> Optional[str]:
         root = os.path.dirname(getattr(self.locations, "db_path", "") or "")
@@ -694,8 +749,12 @@ class Family:
             else:
                 stopped = now - self._stopped_since(v.person.id, v.fix, now) >= LIGHT_STOPPED_S
                 state = "stopped" if stopped else "moving"
-            out.append({"id": v.person.id, "name": v.person.name, "state": state,
-                        "label": whereabouts(v, places, now), "lat": round(v.fix["lat"], 6),
+            label = whereabouts(v, places, now)
+            quiet = self.quiet_since(v.person, now)
+            if quiet is not None:  # (faded: the colour is only where the phone last said, and that may be long past)
+                label = f"phone quiet since {_day_time(quiet)}; last {label}"
+            out.append({"id": v.person.id, "name": v.person.name, "state": state, "quiet": quiet is not None,
+                        "label": label, "lat": round(v.fix["lat"], 6),
                         "lon": round(v.fix["lon"], 6), "ts": v.fix["ts"], "photo": photo})
             if v.person.tracker and v.fix.get("batt") is not None:  # (a pet's collar: shown beside the name)
                 out[-1]["batt"] = int(v.fix["batt"])

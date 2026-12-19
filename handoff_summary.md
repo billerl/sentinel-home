@@ -283,6 +283,12 @@ Use this file as continuity across chats. At the **start** of a new session, ask
     Telegram: a 📍 pin then a name adds/moves a place (`text_interceptor`); "where" answers send map pins
     for people between places. Live page: `/api/family` -> lights row in the weather tile (tile gets class
     `fam` to tighten spacing; measured to fit at 1280x800, 1920x1080 and phone width).
+    Quiet phones (2026-12-19: a phone silent two days kept its person "home" with a green light and no arrival
+    was ever said): tables `heard` (last post of any kind per phone, `since`, `warned`) and `heard_gaps`
+    (silences >= 1 h not reported). Limit per phone = 1.25x its longest silence in 21 days, 6-36 h (iPhones
+    sit silent 12-17 h overnight; Android checks in every 15 min); the timeline's gaps stand in for the first
+    3 days. `Family.check_quiet_phones` (engine tick, every 5 min): one Telegram 📵 with what to check, and
+    📱 when it's back (log `phone_quiet` / `phone_back`). `/api/family` gives `quiet` -> faded dot + label.
   - Pets with collar trackers (2026-11-06): a person with `tracker` set (Meshtastic node id) is a pet. A LoRa base
     station (Pi + meshtasticd) runs `tools/meshtastic_bridge.py`, which posts the tracker's positions to /owntracks
     with the pet's own login (acc from precisionBits/HDOP, so public-channel blur never counts) and checks in

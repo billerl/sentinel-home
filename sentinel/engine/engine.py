@@ -327,6 +327,7 @@ class Engine:
         self.wifi_motion.on_motion = self.routines.sensor
         self.routines.house_wide = self.wifi_motion.paths_starting  # (a Wi-Fi blip isn't someone at the door)
         self._routines_ticked = 0.0
+        self._phones_checked = 0.0  # family phones that went quiet (Family.check_quiet_phones), every 5 minutes
         from sentinel.engine.recap import Recap
 
         self.recap = Recap(self.settings, self.recording_store, self.news.recap_extra, self.news.recap_text,
@@ -803,6 +804,13 @@ class Engine:
                     self.routines.tick()
                     self.weather_alerts.tick()  # checks the NWS itself every 2 minutes, on its own thread
                     self.say_claude_reply()
+                    if time.time() - self._phones_checked >= 300:
+                        self._phones_checked = time.time()
+                        try:
+                            self.family.check_quiet_phones()
+                        except Exception as e:
+                            app_logger.log("error", "phone_quiet_check_failed", error_message=str(e)[:200],
+                                           component="engine", action="location")
                     if self.recap.due(time.time()):
                         threading.Thread(target=self.recap.run, name="recap", daemon=True).start()
                     if self.backup.due(time.time()):

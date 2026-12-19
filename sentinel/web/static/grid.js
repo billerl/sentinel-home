@@ -198,7 +198,7 @@ function battHtml(p) {
 function familyHtml() {
   if (!family.length && !mesh.unread) return "";
   return '<div class="wx-family">' + family.map(function(p) {
-    var inner = '<span class="dot ' + esc(p.state) + '"></span>' + esc(p.name) + battHtml(p);
+    var inner = '<span class="dot ' + esc(p.state) + (p.quiet ? " quiet" : "") + '"></span>' + esc(p.name) + battHtml(p);
     var title = esc(p.name + " — " + p.label + (p.batt == null ? "" : " · tracker battery " + p.batt + "%"));
     if (p.lat == null || p.id == null) return '<span class="p" title="' + title + '">' + inner + '</span>';
     // Sentinel's own map (the Family timeline), in this window: a new tab is a pop-up to a TV's kiosk browser

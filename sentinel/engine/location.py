@@ -56,6 +56,17 @@ PERSON_ROLES = ("guest", "user", "admin")  # a person's own web login; the share
 # out is reported one reading (~30 s) later.
 YARD_MARGIN_M = 8
 YARD_MAX_ACC_M = 50
+# A family phone that has stopped reporting (2026-12-19: one silent for two days, so nobody heard when its person got
+# home and their light stayed green). Each phone has its own normal: an Android one checks in every 15 minutes, an
+# iPhone sitting still sends nothing for 12-17 hours overnight. So the limit is 1.25x the phone's longest silence in
+# the last QUIET_LEARN_DAYS, kept between QUIET_MIN_S and QUIET_MAX_S. Silences shorter than QUIET_GAP_KEEP_S
+# aren't worth keeping; ones that were reported as too long aren't learned (they're the fault, not the normal).
+QUIET_MIN_S = 6 * 3600
+QUIET_MAX_S = 36 * 3600
+QUIET_FACTOR = 1.25
+QUIET_LEARN_DAYS = 21
+QUIET_GAP_KEEP_S = 3600
+QUIET_OWN_HISTORY_S = 3 * 86400  # until "heard" has this much, the timeline's gaps between positions stand in
 
 
 def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -262,6 +273,12 @@ class LocationStore:
                          " lon REAL NOT NULL, ts REAL NOT NULL, answer TEXT NOT NULL DEFAULT '')")
             conn.execute("CREATE TABLE IF NOT EXISTS phone_places (person_id INTEGER PRIMARY KEY,"
                          " signature TEXT NOT NULL, sent TEXT NOT NULL)")
+            # When each phone last sent anything (check-ins too; a fix's own time can be hours old), since when that's
+            # been kept, and when it was reported quiet (NULL = not). Plus its longer silences, to learn its normal.
+            conn.execute("CREATE TABLE IF NOT EXISTS heard (person_id INTEGER PRIMARY KEY, ts REAL NOT NULL,"
+                         " since REAL NOT NULL, warned REAL)")
+            conn.execute("CREATE TABLE IF NOT EXISTS heard_gaps (person_id INTEGER NOT NULL, ts REAL NOT NULL,"
+                         " gap REAL NOT NULL)")
         self.reassess()
         try:
             os.chmod(self.db_path, 0o600)  # holds the phones' passwords and the family's whereabouts
@@ -716,6 +733,55 @@ class LocationStore:
         self._pruned = now
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM visits WHERE ts < ?", (now - HISTORY_DAYS * 86400,))
+            conn.execute("DELETE FROM heard_gaps WHERE ts < ?", (now - HISTORY_DAYS * 86400,))
+
+    # ------------------------------------------------------------ quiet phones
+    def note_heard(self, person_id: int, now: Optional[float] = None) -> Optional[float]:
+        """The phone sent something. Returns when it had been reported quiet (None if it wasn't): it's back."""
+        now = time.time() if now is None else now
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT ts, warned FROM heard WHERE person_id = ?", (person_id,)).fetchone()
+            if row is None:
+                conn.execute("INSERT INTO heard (person_id, ts, since, warned) VALUES (?, ?, ?, NULL)",
+                             (person_id, now, now))
+                return None
+            gap = now - row["ts"]
+            if gap >= QUIET_GAP_KEEP_S and row["warned"] is None:
+                conn.execute("INSERT INTO heard_gaps (person_id, ts, gap) VALUES (?, ?, ?)", (person_id, now, gap))
+            conn.execute("UPDATE heard SET ts = ?, warned = NULL WHERE person_id = ?", (max(now, row["ts"]), person_id))
+            return row["warned"]
+
+    def last_heard(self, person_id: int) -> Optional[Dict[str, Any]]:
+        """{'ts', 'since', 'warned'}; a phone not heard since this was added: its last position's time."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT ts, since, warned FROM heard WHERE person_id = ?", (person_id,)).fetchone()
+            if row is not None:
+                return dict(row)
+            fix = conn.execute("SELECT ts FROM fixes WHERE person_id = ?", (person_id,)).fetchone()
+        return {"ts": fix["ts"], "since": None, "warned": None} if fix is not None else None
+
+    def mark_quiet(self, person_id: int, last: float, now: Optional[float] = None) -> None:
+        now = time.time() if now is None else now
+        with self._lock, self._connect() as conn:
+            conn.execute("INSERT OR IGNORE INTO heard (person_id, ts, since, warned) VALUES (?, ?, ?, NULL)",
+                         (person_id, last, now))
+            conn.execute("UPDATE heard SET warned = ? WHERE person_id = ?", (now, person_id))
+
+    def quiet_limit(self, person_id: int, now: Optional[float] = None) -> float:
+        """How long this phone may be silent before that's news (see QUIET_MIN_S)."""
+        now = time.time() if now is None else now
+        start = now - QUIET_LEARN_DAYS * 86400
+        with self._connect() as conn:
+            row = conn.execute("SELECT since FROM heard WHERE person_id = ?", (person_id,)).fetchone()
+            if row is not None and now - row["since"] >= QUIET_OWN_HISTORY_S:
+                longest = conn.execute("SELECT MAX(gap) FROM heard_gaps WHERE person_id = ? AND ts >= ?",
+                                       (person_id, start)).fetchone()[0]
+            else:  # (new: the gaps between its positions; an outage longer than the cap isn't "normal")
+                times = [r[0] for r in conn.execute("SELECT ts FROM points WHERE person_id = ? AND ts >= ? ORDER BY ts",
+                                                    (person_id, start))]
+                gaps = [b - a for a, b in zip(times, times[1:]) if b - a <= QUIET_MAX_S]
+                longest = max(gaps, default=None)
+        return min(QUIET_MAX_S, max(QUIET_MIN_S, (longest or 0) * QUIET_FACTOR))
 
 
 # --------------------------------------------------------------- phone setup

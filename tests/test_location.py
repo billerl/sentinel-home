@@ -120,6 +120,50 @@ class TestGeofence(unittest.TestCase):
         self.assertIsNone(self.store.person(self.liz.id))
 
 
+class TestQuietLimit(unittest.TestCase):
+    """How long each phone may be silent: its own normal, between 6 and 36 hours."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="sentinel-loc-")
+        self.store = LocationStore(self.dir)
+        self.liz = self.store.person(self.store.save_person("Elizabeth"))
+        self.now = 1_800_000_000
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_new_phone_learns_from_its_timeline(self):
+        H = 3600
+        self.assertEqual(self.store.quiet_limit(self.liz.id, self.now), 6 * H)  # nothing known: the minimum
+        t = self.now - 5 * 86400  # an iPhone silent 16 h a night
+        for ts in (t, t + 16 * H, t + 17 * H, t + 33 * H):
+            self.store.record(self.liz, fix(*HOME, ts), now=ts)
+        self.assertAlmostEqual(self.store.quiet_limit(self.liz.id, self.now), 20 * H)
+        # a two-day outage in the timeline is a fault, not the normal: left out
+        self.store.record(self.liz, fix(*HOME, t + 81 * H), now=t + 81 * H)
+        self.assertAlmostEqual(self.store.quiet_limit(self.liz.id, self.now), 20 * H)
+
+    def test_own_history_takes_over_after_three_days(self):
+        H = 3600
+        t = self.now - 4 * 86400
+        self.store.record(self.liz, fix(*HOME, t), now=t)
+        self.store.record(self.liz, fix(*HOME, t + 30 * H), now=t + 30 * H)  # timeline says 30 h ...
+        self.assertIsNone(self.store.note_heard(self.liz.id, t))
+        for k in range(1, 40):  # ... but the phone checked in every 2 hours all along
+            self.store.note_heard(self.liz.id, t + k * 2 * H)
+        self.assertAlmostEqual(self.store.quiet_limit(self.liz.id, self.now), 6 * H)  # 1.25 x 2 h < the minimum
+        self.store.note_heard(self.liz.id, t + 78 * H + 10 * H)  # one 10 h night
+        self.assertAlmostEqual(self.store.quiet_limit(self.liz.id, self.now), 12.5 * H)
+
+    def test_quiet_mark_and_back(self):
+        self.store.record(self.liz, fix(*HOME, self.now - 50 * 3600), now=self.now - 50 * 3600)
+        self.assertEqual(self.store.last_heard(self.liz.id)["ts"], self.now - 50 * 3600)  # (before "heard": the fix)
+        self.store.mark_quiet(self.liz.id, self.now - 50 * 3600, self.now)
+        self.assertEqual(self.store.last_heard(self.liz.id)["warned"], self.now)
+        self.assertEqual(self.store.note_heard(self.liz.id, self.now + 60), self.now)  # it's back
+        self.assertIsNone(self.store.last_heard(self.liz.id)["warned"])
+
+
 class TestYard(unittest.TestCase):
     """A dog's collar tracker and the yard: in/out within metres, not the 100+ m a phone needs to leave home."""
 
@@ -585,6 +629,47 @@ class TestEndpoints(unittest.TestCase):
         self.post("elizabeth", self.liz.token, dict(fix(*HOME, time.time()), batt=62))
         for text in ("What's Elizabeth's battery percentage?", "What is Elizabeth's phone battery at?"):
             self.assertEqual(self.engine.answer_voice(text, lambda _s: None).text, "Elizabeth's phone battery is at 62%.", text)
+
+    def test_quiet_phone_told_once_faded_light_and_back(self):
+        loc, fam, now = self.engine.locations, self.engine.family, time.time()
+        self.post("elizabeth", self.liz.token, fix(*HOME, now))
+        self.wait_for(1)
+        fam.check_quiet_phones(now + 3600)
+        self.assertFalse(any("📵" in t for t in self.sent))  # (an hour is nothing)
+        self.assertFalse(fam.family_lights()[0]["quiet"])
+        later = now + 8 * 3600  # silent 8 h; no history yet, so the 6 h minimum applies
+        fam.check_quiet_phones(later)
+        self.wait_for(2)
+        quiet = [t for t in self.sent if "📵" in t]
+        self.assertEqual(len(quiet), 1, self.sent)
+        self.assertIn("Elizabeth's phone hasn't sent its location since", quiet[0])
+        self.assertIn("(8 hours)", quiet[0])
+        fam.check_quiet_phones(later + 600)
+        time.sleep(0.1)
+        self.assertEqual(len([t for t in self.sent if "📵" in t]), 1)  # once per silence
+        with patch("sentinel.engine.family.time.time", return_value=later):
+            light = fam.family_lights()[0]
+        self.assertTrue(light["quiet"])
+        self.assertEqual(light["state"], "home")  # (the colour is still where it last said; the page fades it)
+        self.assertTrue(light["label"].startswith("phone quiet since "), light["label"])
+        n = len(self.sent)
+        with patch("sentinel.engine.location.time.time", return_value=later + 60):
+            self.post("elizabeth", self.liz.token, fix(*HOME, now))  # (a check-in re-sending its old position)
+        self.wait_for(n + 1)
+        self.assertIn("📱 Elizabeth's phone is sending its location again.", self.sent[n:])
+        with patch("sentinel.engine.family.time.time", return_value=later + 60):
+            self.assertFalse(fam.family_lights()[0]["quiet"])
+        with loc._connect() as conn:  # the reported silence isn't learned as this phone's normal
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM heard_gaps").fetchone()[0], 0)
+
+    def test_pets_and_never_shared_phones_are_not_quiet(self):
+        loc, now = self.engine.locations, time.time()
+        dog = loc.person(loc.save_person("Grace"))
+        loc.set_tracker(dog.id, "!a1cacb2a")
+        self.post(dog.username, dog.token, fix(*HOME, now))
+        self.engine.family.check_quiet_phones(now + 3 * 86400)  # (Elizabeth never shared; the collar has its own check)
+        time.sleep(0.1)
+        self.assertFalse(any("📵" in t for t in self.sent), self.sent)
 
     def test_lights_tell_home_place_moving_and_stopped_apart(self):
         loc, now = self.engine.locations, time.time()
