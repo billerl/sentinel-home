@@ -186,6 +186,10 @@ class Engine:
 
         self.things = Things(VIDEO_DIR)  # "my darts are in the garage cabinet" ... "where are my darts?"
         self.thing_photos = None  # (PhotoScans: a drawer photographed for Claude to list; needs the assistant, below)
+        from sentinel.engine.addresses import AddressBook
+
+        self.addresses = AddressBook(VIDEO_DIR)  # the family's address book (photos, pasted text, "what's Grace's address?")
+        self.address_scans = None  # (AddressScans: needs the assistant, below)
         from sentinel.engine.voice_log import VoiceLog
 
         self.voice_log = VoiceLog(VIDEO_DIR)  # what was asked of Jarvis and where (the timeline's Voice row)
@@ -348,6 +352,10 @@ class Engine:
         from sentinel.engine.things import PhotoScans
 
         self.thing_photos = PhotoScans(self.things, VIDEO_DIR, self.assistant.look, lambda: self.assistant.last_error)
+        from sentinel.engine.addresses import AddressScans
+
+        self.address_scans = AddressScans(self.addresses, self.assistant.look, self.assistant.complete,
+                                          self.assistant.enabled, lambda: self.assistant.last_error)
         self._voice_chat: List[Tuple[str, str]] = []  # the open-ended talk going on by voice: (they said, Jarvis said)
         self._voice_chat_at = 0.0
         from sentinel.engine.recipes import RecipeBox
@@ -907,6 +915,10 @@ class Engine:
 
         commands.add(Command(  # Telegram only: a recipe link (or an Instagram reel) to keep
             "save recipe", save_link_command, lambda _u, _t: "", telegram=save_recipe))
+        commands.add(Command(  # "what's Grace's address?": only when someone by that name is in the address book
+            "address book", self._address_understood,
+            lambda m, _t: self.addresses.answer(m[0], m[1]) or "", speak=lambda said: said.replace("\n", " "),
+            voice_stage="late", prefix="📇 "))
         commands.add(Command(  # before "where is Kate": a kept thing by that name wins, anything else passes through
             "things", self._things_understood, lambda m, _t: self._things_answer(m), speak=lambda said: said,
             voice_stage="late", prefix="📦 "))
@@ -1071,6 +1083,14 @@ class Engine:
             return
         if not self.cars.handle_button(chat_id, message_id, data, callback_id):
             self.telegram.answer_button(callback_id)
+
+    # ------------------------------------------------------------ the address book (sentinel/engine/addresses.py)
+    def _address_understood(self, text: str):
+        """(name, what) for "what's Grace's address?", only when the book has someone by that name."""
+        from sentinel.engine.addresses import parse_ask
+
+        asked = parse_ask(text)
+        return asked if asked and self.addresses.find(asked[0]) else None
 
     # ------------------------------------------------------------ where things are (sentinel/engine/things.py)
     def _things_understood(self, text: str):

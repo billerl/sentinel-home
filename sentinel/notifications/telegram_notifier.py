@@ -115,6 +115,8 @@ class TelegramNotifier:
             "Where things are:\n"
             "- My darts are in the garage cabinet / I put the 10 mm socket in the red toolbox — remembered\n"
             "- Where are my darts? / Where did I put the socket? / Forget where my darts are / List my things\n\n"
+            "Address book (the Addresses page):\n"
+            "- What's Grace's address? / What's the Millers' phone number? / Where does Ben live?\n\n"
             "Reminders (sent here on Telegram):\n"
             "- Remind me Wednesday at 9am about my PT appointment — in plain words (Claude works out the time; tap ✅ to save)\n"
             "- Remind 2026-11-04 09:00 PT appointment — the exact form, saved straight away\n"

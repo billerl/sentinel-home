@@ -103,6 +103,9 @@ ACCESS: Dict[str, Rule] = {
     "library_proxy": USER,
     "things_page": USER, "api_things": USER, "api_things_save": USER, "api_things_delete": USER,
     "api_things_photo": USER, "api_things_photo_state": USER, "api_things_photo_save": USER, "things_photo_file": USER,
+    "addresses_page": USER, "api_addresses": USER, "api_addresses_save": USER, "api_addresses_delete": USER,
+    "api_addresses_read": USER, "api_addresses_read_state": USER, "api_addresses_read_keep": USER,
+    "addresses_read_photo": USER, "addresses_vcards": USER,
     "notes_page": USER, "api_notes": USER, "api_notes_save": USER, "api_notes_items": USER, "api_notes_delete": USER,
     # photos: the backup drive's shared folders (admins choose them) and everyone's albums (private ones are their
     # owner's alone, whatever the role: decided in sentinel/engine/photos.py)

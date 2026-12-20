@@ -685,6 +685,20 @@ Use this file as continuity across chats. At the **start** of a new session, ask
   to Anthropic through `claude -p --input-format stream-json` with `--tools ""` (an image block on stdin; no file
   tool), only when `assistant_enabled`, counted against the daily limit: the one case where a picture leaves the
   house, and never a camera's (say so wherever that promise is written).
+- **Addresses** (2026-12-19, a voice note: "a tile I can take pictures of or copy and paste addresses in and it creates an
+  address book"; `sentinel/engine/addresses.py`, `recorded_videos/addresses.db`, page `/addresses`, Home tile 📇): one row
+  per person/household (name, line1, line2, city, state, zip, country, phone, email, note, by, updated). In: a photo or
+  pasted text goes to `AddressScans` (in memory only, photo too; 2 h): with "ask Claude" on, `Assistant.look`/`complete`
+  with `READ_SYSTEM` -> JSON contacts (`parse_reply`; envelope "sender"/"recipient" role, the page unticks recipients);
+  off, or Claude failing (the reason goes in the scan's `note`), the photo is read on this PC by RapidOCR
+  (`read_photo_here` -> `ocr_lines`: reading order, blank line at a big gap, OCR's dropped spaces and "Ml" fixed) and
+  text by `parse_text` (US style: blocks, one-per-line with commas, or run together: a new address starts after the
+  "City, ST ZIP" line; phones/emails picked out anywhere; a stray line with no address or contact is dropped). Each
+  found entry carries `update` = the book's entry with the same `key()` name or the same street+ZIP, and `unchanged`
+  (nothing new: starts unticked). `AddressBook.keep` updates those (non-empty fields win, the old name kept when it's
+  the same person) and adds the rest. Voice/Telegram: command "address book" (late stage, before "things"):
+  `parse_ask` ("what's X's address/phone/email/contact info", "the address for X", "where does X live") is only taken
+  when `find()` has someone by those words. `/addresses/contacts.vcf` = vCard 3.0 for phones. All USER role.
 - **Darts link** (2026-11-24): optional setting `darts_url`, likewise = a 🎯 tile on Home (the scorer itself lives in the separate game site). "Let's play darts" / "show the dartboard on the TV" opens `<darts_url>/tv` (its scoreboard) on a TV, the same way as the dice game (`DARTS_WORDS`, `#map=darts`). The scorer's own page has "Show scoreboard on <TV>" buttons: it has no logins, so the Home tile's link carries a key (`?k=`, made once in `.darts_tv_key`, owner-only, not in git) which the scorer passes to `/api/local/darts_tv` (GET = the TVs, POST = `tv_show_page(.., "#map=darts")`); that route answers only this computer itself (127.0.0.1 without Cloudflare's headers) with the right key, so a phone that only scanned a game's QR code gets no TV buttons. Game-site side (2026-11-24, later): up to 10 players, the TV scoreboard goes to two columns above 5, and every game has its rules ("How to play" / "Rules").
 - **Dice game link** (2026-11-21): optional setting `games_url` (Settings → Remote access; owner) = a separate family game site. Home page gets a 🎲 tile; "let's play Yahtzee" / "put the dice game on the TV" (`switches.GAME_WORDS`, `_TV_GAME`, checked before Spotify) goes through `camera_lookup` -> `#map=game`, which the TV page (grid.js `mapFromHash`) frames as `<games_url>/tv?new=1` (the game site makes or reuses a game ready to join). "Show the cameras" closes it like a map. The game itself is not part of Sentinel.
 - **Location map on the TV** (2026-11-10; `Family.map_lookup/map_view/set_photo`, `templates/where.html`, `/where`,

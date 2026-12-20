@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#001525">
+  <title>Addresses - Sentinel</title>
+  <style>
+    * { box-sizing: border-box; }
+    html { color-scheme: dark; }
+    body { font-family: system-ui, sans-serif; background: #000; color: #cfe; margin: 0; }
+    a { color: #00ffff; }
+    header { position: sticky; top: 0; z-index: 10; background: #1a1a1a; border-bottom: 1px solid #033; }
+    .bar { display: flex; align-items: center; gap: 12px; padding: 0 1rem; height: 48px; max-width: 760px; margin: 0 auto; }
+    .bar a { text-decoration: none; font-size: 0.9rem; }
+    h1 { font-size: 1.05rem; margin: 0; flex: 1; color: #00ffff; }
+    main { max-width: 760px; margin: 0 auto; padding: 14px 16px 60px; }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; border-radius: 10px; border: 1px solid #1d3a44; background: #0c151c; color: #cfe; padding: 9px 14px; min-height: 42px; }
+    button.primary { background: #00ffff; border-color: #00ffff; color: #001; font-weight: 700; }
+    button.small { min-height: 34px; padding: 5px 10px; font-size: 0.85rem; }
+    button.danger { border-color: #7a2b2b; color: #ff9c9c; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    input[type="text"], input[type="search"], input[type="tel"], input[type="email"], textarea { width: 100%; background: #05090c; color: #fff; border: 1px solid #1d3a44; border-radius: 10px; padding: 10px 12px; }
+    textarea { min-height: 150px; resize: vertical; }
+    input:focus, textarea:focus, button:focus-visible { outline: 2px solid #00a8a8; outline-offset: 1px; }
+    .card { background: linear-gradient(180deg, #0c151c, #091015); border: 1px solid #16303a; border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+    h2 { font-size: 0.95rem; color: #7fe7e7; margin: 0 0 10px; }
+    .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+    .msg { font-size: 0.85rem; color: #ffb3b3; min-height: 1.2em; margin: 6px 0 0; }
+    .msg.ok { color: #8fe3b0; }
+    .hint { color: #6f97a5; font-size: 0.82rem; line-height: 1.45; }
+    .empty { text-align: center; color: #6f97a5; padding: 30px 10px; }
+    .form { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+    .form label { grid-column: span 6; }
+    .form label.half { grid-column: span 3; }
+    .form label.city { grid-column: span 3; } .form label.st { grid-column: span 1; } .form label.zip { grid-column: span 2; }
+    .form label span { display: block; font-size: 0.78rem; color: #6f97a5; margin-bottom: 3px; }
+    .person { display: flex; gap: 10px; padding: 12px 2px; border-bottom: 1px solid #10242c; align-items: flex-start; }
+    .person:last-child { border-bottom: 0; }
+    .person .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+    .person b { color: #fff; font-size: 1.04rem; }
+    .person .addr { color: #9fe; white-space: pre-line; }
+    .person .more { font-size: 0.9rem; }
+    .person .meta { color: #6f97a5; font-size: 0.76rem; margin-top: 2px; }
+    .person .note { color: #cdb; font-size: 0.88rem; font-style: italic; }
+    .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .letter { color: #ffd166; font-weight: 700; padding: 10px 2px 2px; border-bottom: 1px solid #10242c; }
+    #shot { width: 100%; max-height: 40vh; object-fit: contain; border-radius: 10px; background: #05090c; margin: 4px 0 12px; }
+    .found { border: 1px solid #1d3a44; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+    .found.off { opacity: 0.55; }
+    .found .top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .found .top label { display: flex; align-items: center; gap: 8px; flex: 1; font-weight: 600; color: #fff; cursor: pointer; }
+    .found .top input { width: 22px; height: 22px; }
+    .tag { font-size: 0.74rem; border-radius: 999px; padding: 2px 8px; border: 1px solid #335; color: #ccd; white-space: nowrap; }
+    .tag.upd { border-color: #a08020; color: #ffd166; }
+    .tag.same { border-color: #2f6f4f; color: #8fe3b0; }
+    .tag.rcp { border-color: #555; color: #aaa; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .row input { flex: 1; min-width: 160px; }
+    @media (max-width: 560px) { .form label.half { grid-column: span 6; } .form label.city { grid-column: span 6; } .form label.st { grid-column: span 2; } .form label.zip { grid-column: span 4; } }
+  </style>
+  <link rel="stylesheet" href="/static/roles.css?v=1">
+</head>
+<body data-role="{{ role }}">
+  <header>
+    <div class="bar">
+      <a href="{{ url_for('index') }}">← Home</a>
+      <h1>📇 Addresses</h1>
+      <a href="{{ url_for('addresses_vcards') }}" title="Download everyone as a contacts file for your phone">⬇ To my phone</a>
+    </div>
+  </header>
+  <main>
+    <div class="card" id="add-card">
+      <h2>Add addresses</h2>
+      <div class="buttons" id="add-buttons">
+        <button type="button" class="primary" onclick="pickPhoto('photo-camera')">📷 Take a photo</button>
+        <button type="button" onclick="pickPhoto('photo-file')">🖼️ Choose a photo</button>
+        <button type="button" onclick="showPaste()">📋 Paste</button>
+        <button type="button" onclick="openForm(null)">✏️ Type one</button>
+      </div>
+      <input type="file" id="photo-camera" accept="image/*" capture="environment" hidden>
+      <input type="file" id="photo-file" accept="image/*" hidden>
+      <div id="paste-box" hidden style="margin-top:12px">
+        <textarea id="paste" maxlength="20000" placeholder="Paste one address or a whole list: from a text, an email, a spreadsheet or a Christmas card list."></textarea>
+        <div class="acts"><button type="button" class="primary" id="read-btn" onclick="readPaste()">Read it</button><button type="button" onclick="hidePaste()">Cancel</button></div>
+      </div>
+      <p class="msg" id="add-msg" role="alert"></p>
+      <p class="hint" id="add-hint">Photograph an envelope, a card or a business card, or paste addresses in. You check what was read before anything is kept.</p>
+    </div>
+
+    <div class="card" id="form-card" hidden>
+      <h2 id="form-title">New address</h2>
+      <div class="form">
+        <label><span>Name (as you'd write it on an envelope)</span><input type="text" id="f-name" maxlength="100" autocomplete="off" placeholder="Grace and Ben Miller"></label>
+        <label><span>Street or PO Box</span><input type="text" id="f-line1" maxlength="120" autocomplete="off" placeholder="12 Oak Street"></label>
+        <label><span>Apartment, suite (optional)</span><input type="text" id="f-line2" maxlength="120" autocomplete="off"></label>
+        <label class="city"><span>City</span><input type="text" id="f-city" maxlength="60" autocomplete="off"></label>
+        <label class="st"><span>State</span><input type="text" id="f-state" maxlength="30" autocomplete="off" placeholder="OH"></label>
+        <label class="zip"><span>ZIP</span><input type="text" id="f-zip" maxlength="12" autocomplete="off" inputmode="numeric"></label>
+        <label class="half"><span>Phone (optional)</span><input type="tel" id="f-phone" maxlength="30" autocomplete="off"></label>
+        <label class="half"><span>Email (optional)</span><input type="email" id="f-email" maxlength="100" autocomplete="off"></label>
+        <label class="half"><span>Country (if not the US)</span><input type="text" id="f-country" maxlength="40" autocomplete="off"></label>
+        <label class="half"><span>Note (optional)</span><input type="text" id="f-note" maxlength="300" autocomplete="off" placeholder="birthday, kids' names…"></label>
+      </div>
+      <div class="acts"><button type="button" class="primary" id="f-save" onclick="saveForm()">Save</button><button type="button" onclick="closeForm()">Cancel</button></div>
+      <p class="msg" id="form-msg" role="alert"></p>
+    </div>
+
+    <div class="card" id="review" hidden>
+      <h2>Check what was read</h2>
+      <img id="shot" alt="" hidden>
+      <div id="review-state" class="hint"></div>
+      <div id="review-list"></div>
+      <div class="acts" id="review-acts" hidden><button type="button" class="primary" id="keep" onclick="keepFound()">Keep these</button><button type="button" onclick="dropScan()">Cancel</button></div>
+      <div class="acts" id="fail-acts" hidden><button type="button" onclick="dropScan()">Okay</button></div>
+      <p class="msg" id="keep-msg" role="alert"></p>
+    </div>
+
+    <input type="search" id="q" placeholder="Search names, streets, towns…" autocomplete="off" oninput="draw()">
+    <div id="list" style="margin-top:12px"><div class="card"><div class="empty">Loading…</div></div></div>
+    <p class="hint">Ask Jarvis or Telegram: “what's Grace's address?”, “what's the Millers' phone number?”, “where does Ben live?”
+      “⬇ To my phone” downloads everyone as a contacts file your phone can import. Everyone in the family sees this book.</p>
+  </main>
+  <script>
+    var FIELDS = ["name", "line1", "line2", "city", "state", "zip", "country", "phone", "email", "note"];
+    var book = [], editing = null, claude = true;
+    function $(id) { return document.getElementById(id); }
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    async function api(path, body) {
+      var r = await fetch(path, body === undefined ? { cache: "no-store" } : { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Sentinel-Request": "1" }, body: JSON.stringify(body || {}) });
+      if (r.status === 401) { location.href = "/login?next=/addresses"; return { ok: false, data: {} }; }
+      var d = {}; try { d = await r.json(); } catch (e) {}
+      return { ok: r.ok, data: d };
+    }
+    function town(c) { var a = [c.city, c.state].filter(Boolean).join(", "); return [a, c.zip].filter(Boolean).join(" "); }
+    function lines(c) { return [c.line1, c.line2, town(c), c.country].filter(Boolean); }
+    function oneLine(c) { return lines(c).join(", "); }
+
+    function draw() {
+      var words = $("q").value.trim().toLowerCase().split(/\s+/).filter(Boolean), list = $("list");
+      var shown = book.filter(function (c) { var hay = FIELDS.map(function (f) { return c[f] || ""; }).join(" ").toLowerCase(); return words.every(function (w) { return hay.indexOf(w) >= 0; }); });
+      list.textContent = "";
+      var card = el("div", "card");
+      if (!shown.length) { card.appendChild(el("div", "empty", book.length ? "Nobody matches." : "No addresses yet. Snap an envelope or paste some in above.")); list.appendChild(card); return; }
+      var last = "";
+      shown.forEach(function (c) {
+        var first = (c.name.replace(/^the\s+/i, "").charAt(0) || "#").toUpperCase();
+        if (first !== last && shown.length > 8) { card.appendChild(el("div", "letter", first)); last = first; }
+        card.appendChild(personRow(c));
+      });
+      list.appendChild(card);
+    }
+    function personRow(c) {
+      var row = el("div", "person"), txt = el("div", "txt");
+      txt.appendChild(el("b", "", c.name));
+      if (lines(c).length) txt.appendChild(el("div", "addr", lines(c).join("\n")));
+      var more = el("div", "more");
+      if (c.phone) { var p = el("a", "", "📞 " + c.phone); p.href = "tel:" + c.phone.replace(/[^\d+]/g, ""); more.appendChild(p); more.appendChild(document.createTextNode("  ")); }
+      if (c.email) { var m = el("a", "", "✉️ " + c.email); m.href = "mailto:" + c.email; more.appendChild(m); }
+      if (c.phone || c.email) txt.appendChild(more);
+      if (c.note) txt.appendChild(el("div", "note", c.note));
+      var acts = el("div", "acts");
+      if (lines(c).length) {
+        var copy = el("button", "small", "Copy"); copy.type = "button";
+        copy.onclick = function () { copyText([c.name].concat(lines(c)).join("\n"), copy); };
+        var map = el("a"); map.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(oneLine(c)); map.target = "_blank"; map.rel = "noopener";
+        var mb = el("button", "small", "Map"); mb.type = "button"; mb.tabIndex = -1; map.appendChild(mb);
+        acts.appendChild(copy); acts.appendChild(map);
+      }
+      var edit = el("button", "small", "Edit"); edit.type = "button"; edit.onclick = function () { openForm(c); };
+      var del = el("button", "small danger", "Remove"); del.type = "button";
+      del.onclick = async function () { if (!confirm("Remove " + c.name + " from the address book?")) return; await api("/api/addresses/" + c.id + "/delete", {}); load(); };
+      acts.appendChild(edit); acts.appendChild(del); txt.appendChild(acts);
+      row.appendChild(txt);
+      return row;
+    }
+    function copyText(text, btn) {
+      function done() { var t = btn.textContent; btn.textContent = "Copied ✓"; setTimeout(function () { btn.textContent = t; }, 1500); }
+      if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done, function () { fallback(); }); } else fallback();
+      function fallback() { var ta = el("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (e) {} ta.remove(); }
+    }
+    async function load() {
+      var r = await api("/api/addresses"); book = r.data.contacts || []; claude = r.data.claude !== false; draw();
+      $("add-hint").textContent = claude
+        ? "Photograph an envelope, a card or a business card, or paste addresses in. Claude (Anthropic) reads them; you check what was read before anything is kept. The photo isn't kept."
+        : "Photograph an envelope, a card or a business card, or paste addresses in. They're read on this PC (turn on “ask Claude” in Settings → Assistant for better reading of messy photos). You check what was read before anything is kept.";
+    }
+
+    // ---- typing one in / editing ----
+    function openForm(c) {
+      editing = c ? c.id : null;
+      FIELDS.forEach(function (f) { $("f-" + f).value = c ? (c[f] || "") : ""; });
+      $("form-title").textContent = c ? "Change " + c.name : "New address"; $("form-msg").textContent = "";
+      $("form-card").hidden = false; $("form-card").scrollIntoView({ block: "start" }); $("f-name").focus();
+    }
+    function closeForm() { editing = null; $("form-card").hidden = true; }
+    async function saveForm() {
+      var body = {}; FIELDS.forEach(function (f) { body[f] = $("f-" + f).value; });
+      if (editing !== null) body.id = editing;
+      var r = await api("/api/addresses", body);
+      if (!r.ok) { $("form-msg").textContent = r.data.error || "Couldn't save that."; return; }
+      closeForm(); load();
+    }
+
+    // ---- paste ----
+    function showPaste() { $("paste-box").hidden = false; $("paste").focus(); $("add-msg").textContent = ""; }
+    function hidePaste() { $("paste-box").hidden = true; $("paste").value = ""; }
+    async function readPaste() {
+      var text = $("paste").value.trim(); if (!text) { $("add-msg").textContent = "Paste some addresses first."; return; }
+      $("read-btn").disabled = true;
+      var r = await api("/api/addresses/read", { text: text });
+      $("read-btn").disabled = false;
+      if (!r.ok) { $("add-msg").textContent = r.data.error || "Couldn't read that."; return; }
+      hidePaste(); watch(r.data.id, false);
+    }
+
+    // ---- photo ----
+    function pickPhoto(which) { $("add-msg").textContent = ""; $(which).value = ""; $(which).click(); }
+    function shrink(file) {  // a phone's photo is 5-12 MB: 1800 px on the long side is plenty to read an envelope
+      return new Promise(function (resolve, reject) {
+        var url = URL.createObjectURL(file), im = new Image();
+        im.onload = function () {
+          var k = Math.min(1, 1800 / Math.max(im.naturalWidth, im.naturalHeight));
+          var c = document.createElement("canvas"); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+          c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+          c.toBlob(function (b) { b ? resolve(b) : reject(new Error("no picture")); }, "image/jpeg", 0.88);
+        };
+        im.onerror = function () { URL.revokeObjectURL(url); reject(new Error("no picture")); };
+        im.src = url;
+      });
+    }
+    async function sendPhoto() {
+      var file = this.files && this.files[0]; if (!file) return;
+      document.querySelectorAll("#add-buttons button").forEach(function (b) { b.disabled = true; });
+      try {
+        var blob = await shrink(file);
+        var r = await fetch("/api/addresses/read", { method: "POST", body: blob, headers: { "Content-Type": "image/jpeg", "X-Sentinel-Request": "1" } });
+        var d = {}; try { d = await r.json(); } catch (e) {}
+        if (!r.ok) throw new Error(d.error || "Couldn't send the photo.");
+        watch(d.id, true);
+      } catch (e) { $("add-msg").textContent = e.message === "no picture" ? "That doesn't look like a photo." : e.message; }
+      document.querySelectorAll("#add-buttons button").forEach(function (b) { b.disabled = false; });
+    }
+    $("photo-file").addEventListener("change", sendPhoto); $("photo-camera").addEventListener("change", sendPhoto);
+
+    // ---- looking over what was read ----
+    var scan = null, found = [], poll = null;
+    function watch(id, photo) {
+      scan = { id: id }; $("review").hidden = false; $("review-acts").hidden = true; $("fail-acts").hidden = true;
+      $("review-list").textContent = ""; $("keep-msg").textContent = "";
+      $("shot").hidden = !photo; if (photo) $("shot").src = "/addresses/read/" + id + "/photo";
+      $("review-state").textContent = claude ? "Claude is reading it… (about half a minute)" : "Reading it…";
+      $("review").scrollIntoView({ block: "start" });
+      clearInterval(poll); poll = setInterval(function () { check(id); }, 2000); check(id);
+    }
+    async function check(id) {
+      var r = await api("/api/addresses/read/" + id);
+      if (!r.ok) { clearInterval(poll); $("review-state").textContent = r.data.error || "That didn't work."; $("fail-acts").hidden = false; return; }
+      var s = r.data; if (s.state === "reading") return;
+      clearInterval(poll);
+      if (s.state === "failed") { $("review-state").textContent = s.error; $("fail-acts").hidden = false; return; }
+      found = s.found.map(function (c) { c.on = !c.unchanged && c.role !== "recipient"; return c; });
+      var n = found.length;
+      $("review-state").textContent = (s.note ? s.note + " " : "") + (n ? "Found " + n + (n === 1 ? " address" : " addresses") + ". Fix anything that's wrong, untick any you don't want, then keep them." : "No addresses found in that. Try a closer, straighter photo, or type it in.");
+      drawFound(); $("review-acts").hidden = !n; $("fail-acts").hidden = !!n;
+    }
+    function drawFound() {
+      var box = $("review-list"); box.textContent = "";
+      found.forEach(function (c, i) {
+        var card = el("div", "found" + (c.on ? "" : " off")), top = el("div", "top"), lab = el("label"), tick = el("input");
+        tick.type = "checkbox"; tick.checked = c.on; tick.onchange = function () { c.on = tick.checked; card.className = "found" + (c.on ? "" : " off"); countKeep(); };
+        lab.appendChild(tick); lab.appendChild(document.createTextNode(c.name || "(no name)")); top.appendChild(lab);
+        if (c.unchanged) top.appendChild(el("span", "tag same", "Already saved"));
+        else if (c.update) top.appendChild(el("span", "tag upd", "Updates " + c.update_name));
+        if (c.role === "recipient") top.appendChild(el("span", "tag rcp", "Mailed to"));
+        if (c.role === "sender") top.appendChild(el("span", "tag", "Return address"));
+        card.appendChild(top);
+        var form = el("div", "form");
+        [["name", "Name", ""], ["line1", "Street or PO Box", ""], ["line2", "Apartment, suite", ""], ["city", "City", "city"], ["state", "State", "st"], ["zip", "ZIP", "zip"],
+         ["phone", "Phone", "half"], ["email", "Email", "half"], ["country", "Country", "half"], ["note", "Note", "half"]].forEach(function (f) {
+          if ((f[0] === "country" || f[0] === "note") && !c[f[0]]) return;  // (shown only when read: less to look at)
+          var l = el("label", f[2]), inp = el("input"); inp.type = "text"; inp.value = c[f[0]] || ""; inp.autocomplete = "off";
+          inp.oninput = function () { c[f[0]] = inp.value; if (f[0] === "name") lab.lastChild.textContent = inp.value || "(no name)"; };
+          l.appendChild(el("span", "", f[1])); l.appendChild(inp); form.appendChild(l);
+        });
+        card.appendChild(form); box.appendChild(card);
+      });
+      countKeep();
+    }
+    function countKeep() { var n = found.filter(function (c) { return c.on; }).length; $("keep").textContent = n ? "Keep " + n : "Keep none"; $("keep").disabled = !n; }
+    function endScan() { clearInterval(poll); scan = null; found = []; $("review").hidden = true; $("shot").removeAttribute("src"); }
+    async function keepFound() {
+      var keep = found.filter(function (c) { return c.on; }).map(function (c) { var o = {}; FIELDS.forEach(function (f) { o[f] = c[f] || ""; }); o.update = c.update || null; return o; });
+      var r = await api("/api/addresses/read/" + scan.id + "/keep", { contacts: keep });
+      if (!r.ok) { $("keep-msg").textContent = r.data.error || "Couldn't save."; return; }
+      endScan(); $("add-msg").className = "msg ok"; $("add-msg").textContent = r.data.message || "Kept.";
+      setTimeout(function () { $("add-msg").className = "msg"; $("add-msg").textContent = ""; }, 5000); load();
+    }
+    async function dropScan() { if (scan) await api("/api/addresses/read/" + scan.id + "/keep", { cancel: true }); endScan(); }
+    load();
+  </script>
+</body>
+</html>

@@ -93,6 +93,7 @@ sentinel-home/                         # repository root
     │   │                              #   fallback when Claude can't answer, and the /offline page's questions
     │   ├── guides.py                  # Local PDF guides (field guides, hunting rules, manuals) on the backup drive: their pages'
     │   │                              #   text in an SQLite full-text index (offline_guides.db) for the offline helper and /guides
+    │   ├── addresses.py               # Addresses: the family address book (addresses.db); read from a photo or pasted text, "what's Grace's address?"
     │   ├── things.py                  # Sortify (was "Where is it?"): where the family's things are kept (things.db), told and asked in plain words
     │   ├── house.py                   # House page: the 3D drawing of the home and yard (house.json), where each device sits,
     │   │                              #   and where the cameras' sightings stand on the plan (camera views, seen_things)
@@ -125,7 +126,7 @@ sentinel-home/                         # repository root
     │   ├── routes/                    # Pages + API, one module per area, each with register(app, ctx):
     │   │                              #   signin, live, cameras, recordings, family, vehicles, switches (+ TV
     │   │                              #   remote), spotify, sensors, house, routines, settings, mesh, recipes, notes, photos, printing, printer3d, talk,
-    │   │                              #   things (Sortify), football (the TV/projector game screen + helmet pictures), offline (Offline helper + the /library pages, passed through from kiwix-serve)
+    │   │                              #   things (Sortify), addresses (the address book), football (the TV/projector game screen + helmet pictures), offline (Offline helper + the /library pages, passed through from kiwix-serve)
     │   ├── auth.py                    # Bcrypt login, sessions (saved as hashes in .web_sessions.json),
     │   │                              #   lockout / backoff, QR sign-in pairing for TVs
     │   ├── frame_broker.py            # Latest frame per camera; opaque ids; lazy JPEG encoding
