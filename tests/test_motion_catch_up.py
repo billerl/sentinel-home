@@ -14,8 +14,9 @@ from sentinel.detection import motion_detector as md
 class _Cap:
     """A stream at ``fps`` whose frames queue up (as OpenCV's FFmpeg reader keeps them); ``clock`` is real time."""
 
-    def __init__(self, clock, fps=20.0, report=True):
+    def __init__(self, clock, fps=20.0, report=True, rate=1.0):
         self.clock, self.fps, self.report = clock, fps, report
+        self.rate = rate  # how fast the stream's own clock runs against real time (a camera clock that drifts)
         self.frame = -1
         self.grabs = 0
 
@@ -31,7 +32,7 @@ class _Cap:
 
     def get(self, prop):
         assert prop == cv2.CAP_PROP_POS_MSEC
-        return self.frame * 1000.0 / self.fps if self.report else 0.0
+        return self.frame * 1000.0 / self.fps * self.rate if self.report else 0.0
 
 
 class TestCatchUp(unittest.TestCase):
@@ -60,6 +61,16 @@ class TestCatchUp(unittest.TestCase):
         self.run_loop(cap, clock, loop_fps=15.0, seconds=20.0)
         reads = cap.grabs
         self.assertLessEqual(reads, int(20.0 * 12.0) + 2)  # every frame read once: none skipped by catch-up
+
+    def test_a_camera_clock_running_slow_does_not_stall_the_camera(self):
+        # 2026-12-20/21: the Back Yard camera's clock ran ~1 s a day slow. Once the "lag" passed a second, every
+        # catch-up waited for 300 live frames (25 s), so one frame was looked at every 25 s and a 10-s clip took
+        # 50 minutes. (Here the clock runs 2% slow, so the same happens within a minute.)
+        clock = [0.0]
+        cap = _Cap(clock, fps=12.0, rate=0.98)
+        self.run_loop(cap, clock, loop_fps=10.0, seconds=200.0)
+        self.assertGreater(self.loops, 0.9 * 200.0 * 10.0)  # the loop keeps its pace (it managed ~10 a minute)
+        self.assertLess(cap.grabs, self.loops * 1.6)  # and doesn't keep throwing live frames away
 
     def test_a_camera_without_a_clock_is_left_as_it_was(self):
         clock = [0.0]

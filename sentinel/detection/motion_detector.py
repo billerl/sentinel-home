@@ -37,6 +37,7 @@ CAMERA_READ_TIMEOUT_MS = 10000
 CATCH_UP_LAG = 1.0
 CAUGHT_UP_LAG = 0.25
 CATCH_UP_MAX = 300  # frames skipped at most in one go
+LIVE_CHECK_FRAMES = 5  # skipped frames that arrive in real time = the picture is live (a drifting camera clock)
 
 
 class MotionDetector:
@@ -790,6 +791,7 @@ class MotionDetector:
         if lag <= CATCH_UP_LAG:
             return
         skipped = 0
+        started, start_pos, live = time.monotonic(), self._stream_pos, False
         while skipped < CATCH_UP_MAX and lag > CAUGHT_UP_LAG:
             if not cap.grab():
                 break
@@ -801,8 +803,22 @@ class MotionDetector:
             if not pos == pos or pos < self._stream_pos:
                 break
             self._stream_pos = pos
-            lag = (time.monotonic() - ref[0]) - (pos - ref[1]) / 1000.0
+            now = time.monotonic()
+            lag = (now - ref[0]) - (pos - ref[1]) / 1000.0
+            if skipped >= LIVE_CHECK_FRAMES and now - started >= 0.5 * (pos - start_pos) / 1000.0:
+                # Queued frames come at once; these came at the camera's own pace, so this IS the live picture and
+                # the "lag" is the camera's clock drifting from ours (Back Yard, 2026-12-20: ~1 s a day; every
+                # catch-up then waited 25 s for 300 live frames). Measure again from here.
+                self._stream_ref = (now, pos)
+                live = True
+                break
         now = time.monotonic()
+        if live:
+            if now - getattr(self, "_drift_logged", -1e9) >= 3600:  # (said at most once an hour)
+                self._drift_logged = now
+                app_logger.log("info", "camera_clock_drift", camera_display=getattr(self, "camera_name", None),
+                               drift_s=round(lag, 2), component="motion_detector", action="read")
+            return
         if skipped and now - getattr(self, "_caught_up_logged", -1e9) >= 600:  # (said at most every 10 minutes)
             self._caught_up_logged = now
             app_logger.log("info", "camera_caught_up", camera_display=getattr(self, "camera_name", None),
