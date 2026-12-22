@@ -182,6 +182,33 @@ class TestPrintDiaryAndAlerts(unittest.TestCase):
         cur = h.p.journal["current"]
         self.assertEqual(len(os.listdir(h.p._frames_dir(cur))), 20)  # every 5th layer of 2000
 
+    def test_a_camera_someone_else_is_watching_is_reported_once(self):
+        # 2026-12-22: Bambu Studio's camera view stayed open all night, so a whole print got no pictures in silence.
+        h = Harness()
+        h.p.camera.snapshot = lambda wait=0.0, newer_than=0.0: None
+        self.start_print(h)
+        for layer in range(2, 30):
+            h.push(layer_num=layer)
+        warned = [s for s in h.sent if "📷" in s[0]]
+        self.assertEqual(len(warned), 1)
+        self.assertIn("Bambu Studio", warned[0][0])
+        self.assertIn("no timelapse", warned[0][0])
+
+    def test_a_camera_that_gives_pictures_now_and_then_is_not_reported(self):
+        h = Harness()
+        shots = iter(range(1000))
+        h.p.camera.snapshot = lambda wait=0.0, newer_than=0.0: None if next(shots) % 3 else b"\xff\xd8jpeg"
+        self.start_print(h)
+        for layer in range(2, 30):
+            h.push(layer_num=layer)
+        self.assertFalse([s for s in h.sent if "📷" in s[0]])
+
+    def test_the_layer_count_left_from_the_last_job_is_corrected(self):
+        h = Harness()
+        self.start_print(h, layers=79)  # (the printer still said the last job's count while getting ready)
+        h.push(layer_num=2, total_layer_num=1000)
+        self.assertEqual(h.p.journal["current"]["layers"], 1000)
+
     def test_no_alerts_for_a_print_already_finished_before_sentinel_started(self):
         h = Harness()
         h.push(**status(gcode_state="FINISH", subtask_name="Old cube", subtask_id="5", mc_percent=100))

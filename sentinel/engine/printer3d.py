@@ -37,6 +37,7 @@ PUSHALL_EVERY = 300.0     # ask for the whole state now and then, in case a chan
 CAMERA_LINGER = 25.0      # keep the camera open this long after the last picture asked for (the page polls it)
 CAMERA_JPEG_EVERY = 0.33  # how often a fresh JPEG is made while someone watches
 TIMELAPSE_FRAMES = 420    # about this many pictures per print, at most (one per layer, or every few layers)
+MISSED_FRAMES_WARN = 3    # timelapse pictures in a row the camera didn't give before saying so (once per print)
 HISTORY_KEEP = 200
 CANCELLED = 0x0300400C    # print_error when someone stopped the print
 
@@ -776,6 +777,9 @@ class Printer3D:
         layer = int(_num(s.get("layer_num")))
         if gstate == "RUNNING" and layer != self._last_layer:
             self._last_layer = layer
+            total = int(_num(s.get("total_layer_num")))
+            if total > 0 and total != cur.get("layers"):  # (at the start it can still be the last job's count)
+                cur["layers"] = total
             if layer >= 1:
                 self._timelapse_frame(cur, layer)
             if layer >= 2 and not cur.get("first_layer_sent"):
@@ -822,13 +826,35 @@ class Printer3D:
     def _grab_frame(self, cur: Dict[str, Any]) -> None:
         jpeg = self.camera.snapshot(wait=8.0)
         if not jpeg:
+            self._no_picture(cur)
             return
+        cur["missed"] = 0
         folder = self._frames_dir(cur)
         os.makedirs(folder, exist_ok=True)
         n = len([f for f in os.listdir(folder) if f.endswith(".jpg")]) + 1  # (counts on after a restart)
         cur["frames"] = n
         with open(os.path.join(folder, f"{n:05d}.jpg"), "wb") as f:
             f.write(jpeg)
+
+    def _no_picture(self, cur: Dict[str, Any]) -> None:
+        """Say once per print when the timelapse is getting no pictures (2026-12-22: Bambu Studio's camera view was
+        left open all night; the printer streams to one viewer at a time, so the timelapse and photo were empty)."""
+        cur["missed"] = cur.get("missed", 0) + 1
+        if cur["missed"] < MISSED_FRAMES_WARN or cur.get("camera_warned"):
+            return
+        cur["camera_warned"] = True
+        self._save_journal()
+        app_logger.log("warning", "printer3d_timelapse_no_pictures", camera_open=bool(self.camera.open),
+                       component="printer3d", action="timelapse")
+        if self.camera.open:
+            text = (f"📷 I can't get pictures from the {self.name}'s camera, so {cur['name']} has no timelapse. Something "
+                    "else is probably watching it (Bambu Studio's Device tab or the Bambu Handy app): the printer only "
+                    "streams to one viewer at a time. Close that and the timelapse carries on.")
+        else:
+            text = (f"📷 The {self.name}'s camera isn't answering, so {cur['name']} has no timelapse. "
+                    + (self.camera.error or ""))
+        if self.notify:
+            self.notify(text.strip(), None, None)
 
     def _later(self, fn: Callable[..., None], *args: Any) -> None:
         def run() -> None:
