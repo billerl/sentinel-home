@@ -609,6 +609,19 @@ class TestEngineVoiceAnswers(unittest.TestCase):
             self.assertEqual((third.text, third.chat), ("About 2,700 kilometres.", False))
             self.assertEqual(self.engine._voice_chat, [])
 
+    def test_a_question_back_is_listened_for_and_a_doubtful_yes_counts(self):
+        self.engine.settings["assistant_enabled"] = True
+        with mock.patch.object(self.engine.assistant, "ask", side_effect=[
+                "Pancakes or waffles, I can explain either. Want the recipe?", "Flour, eggs and milk.", "Huh?"]) as ask, \
+                mock.patch.object(self.engine, "assistant_context", return_value="DATA"):
+            self.assertTrue(self.ask("What goes well with maple syrup?").chat)  # (no MORE line)
+            self.assertIsNone(self.engine.answer_voice("So he went to the store", self.said.append, doubtful=True))
+            reply = self.engine.answer_voice("Yes.", self.said.append, doubtful=True)
+            self.assertEqual((reply.text, reply.chat), ("Flour, eggs and milk.", False))
+            self.assertIn("Want the recipe?", ask.call_args.args[1])
+            self.assertIsNone(self.engine.answer_voice("Yes.", self.said.append, doubtful=True))  # nothing was asked
+            self.assertFalse(self.ask("blue over the thing").chat)  # "Huh?" isn't a question to wait on
+
     def test_claude_command_needs_yes_too(self):
         self.engine.settings["assistant_enabled"] = True
         with mock.patch.object(self.engine.assistant, "ask",

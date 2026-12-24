@@ -119,7 +119,9 @@ VOICE_SYSTEM_PROMPT = (SYSTEM_PROMPT
              "people talk over, or you asked them something back) so that a follow-up is likely, add a last line with "
              "only the word MORE. For a plain fact (a number, a date, a name, a definition, a conversion, a yes or no) "
              "or anything about the house, don't. EARLIER IN THIS CONVERSATION, when given, is what was just said: "
-             "answer the new words as its continuation."))
+             "answer the new words as its continuation.\n"
+             "- You are Sentinel's voice: never offer to ask or check with Sentinel. DATA is everything it can tell you, "
+             "so answer from it, or say plainly that you don't know."))
 
 NO_LOOKUP = ("- You can't look anything up: for live information (news, scores, prices, opening hours, anything after "
              "your training) say you can't check that, rather than guess.")
@@ -377,7 +379,7 @@ def _clock(ts: float) -> str:
 
 def build_context(now: float, events: List[Dict], cameras: List[Tuple[str, bool]], home_text: str,
                   vehicles: List, weather: Optional[Dict], commands: str, reminders: str = "",
-                  switches: str = "", routines: str = "", indoor: str = "") -> str:
+                  switches: str = "", routines: str = "", indoor: str = "", printer: str = "") -> str:
     """The DATA Claude answers from: plain text, newest events last, trimmed to the most recent."""
     lines = [f"NOW: {time.strftime('%A %B %d %Y', time.localtime(now))}, {_clock(now)}"]
     lines.append("CAMERAS: " + ", ".join(f"{name} ({'online' if up else 'OFFLINE'})" for name, up in cameras))
@@ -413,5 +415,7 @@ def build_context(now: float, events: List[Dict], cameras: List[Tuple[str, bool]
     if indoor:
         lines.append("MOVEMENT INSIDE THE HOUSE, last 24 hours (Wi-Fi motion sensors; pets set them off "
                      "too, so this is movement, not necessarily people):\n" + indoor)
+    if printer:
+        lines.append("3D PRINTER RIGHT NOW (a print may be misheard, e.g. \"3D crepe\"; answer from this):\n" + printer)
     lines.append("COMMANDS the family can send to Sentinel:\n" + commands)
     return "DATA\n" + "\n\n".join(lines)

@@ -160,6 +160,8 @@ EDITABLE_PROFILE_FIELDS = {
 
 
 VOICE_CHAT_SECONDS = 180  # a spoken follow-up this soon after an open-ended answer belongs to the same conversation
+# A short answer to something Jarvis just asked ("Want the recipe?")
+YES_OR_NO = r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah)(?:[ ,]+(?:please|thanks|thank you|go ahead|do it|do that))?"
 
 class Engine:
     """Headless Sentinel runtime."""
@@ -1249,7 +1251,8 @@ class Engine:
                 "\n".join(f"- {t['name']}: {where_words(t)}" for t in things)) if things else ""
         return build_context(now, events, cameras, home, self.household.vehicles(), weather,
                              self.telegram.commands_help_text(), reminders, self.switches.summary(),
-                             self._routines_context(), self.wifi_motion.context(now)) + kept
+                             self._routines_context(), self.wifi_motion.context(now),
+                             self.printer3d.answer() if self.printer3d.configured() else "") + kept
 
     def _switch_reply(self, chat_id: str, text: str) -> None:
         said = self.switches.command(text, source="telegram")
@@ -1591,7 +1594,7 @@ class Engine:
     def answer_voice(self, text: str, say: Callable[[str], None], doubtful: bool = False):
         """What to say back to a spoken request: Sentinel's own answers first, then Claude (opt-in).
         doubtful (a follow-up that may be room talk): None instead of asking Claude."""
-        from sentinel.audio.voice import VoiceReply, to_speech
+        from sentinel.audio.voice import VoiceReply, is_confused, to_speech
         from sentinel.engine.assistant import split_command, split_more
         from sentinel.engine.questions import _fmt_clock, is_question
 
@@ -1675,7 +1678,10 @@ class Engine:
             return VoiceReply(said)
         if is_question(low) and not ROUTINE_REQUEST.search(low):
             return VoiceReply(to_speech(self.event_question_reply(low)[0]))
-        if doubtful:
+        # "Want me to ...?" - "Yes": a one-word answer always scores doubtful, but it's what she just asked for
+        answered = self._voice_chat and self._voice_chat[-1][1].endswith("?") and \
+            time.time() - self._voice_chat_at < VOICE_CHAT_SECONDS and re.fullmatch(YES_OR_NO, low.strip(" .!,"))
+        if doubtful and not answered:
             return None
         if not self.assistant.enabled():
             return self._offline_voice(text, say) or \
@@ -1700,6 +1706,9 @@ class Engine:
         reply, more = split_more(reply)
         text_part, command = split_command(reply)
         spoken = to_speech(text_part or reply, max_lines=6, max_chars=600)
+        # She asked something back: listen for the answer, marked MORE or not ("Want me to ask?" - "Yes" went unheard,
+        # 2026-12-24)
+        more = more or (spoken.rstrip().endswith("?") and not is_confused(spoken))
         # An open-ended answer: the microphone stays open, and the next words are answered knowing these
         self._voice_chat = (earlier + [(text.strip()[:300], spoken)])[-4:] if more and not command else []
         self._voice_chat_at = time.time()

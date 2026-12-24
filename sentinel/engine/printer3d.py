@@ -1026,13 +1026,19 @@ def _read_packet(sock) -> Tuple[int, bytes]:
 
 # "how's the print going?", "is the 3D printer done?", "how long left on the print?"
 _PRINTER = r"(?:the\s+)?(?:3\s*-?\s*d|three\s*-?\s*d)\s+print(?:er|ing)?|(?:the\s+)?(?:bambu|x\s*2\s*d)(?:\s+printer)?"
+_THE_PRINT = rf"(?:{_PRINTER}|(?:the|my|our)\s+print)"  # (never a bare "printer": that's the paper one)
+_DONE = r"(?:done|finish(?:ed|es)?|ready|over|complete)\b"
 QUESTION = re.compile(
     rf"(?:how(?:'?s| is| are)\s+(?:the\s+|my\s+|our\s+)?(?:3\s*-?\s*d\s+)?prints?(?:ing)?\s+(?:going|coming(?:\s+along)?|doing)"
     rf"|how\s+(?:much\s+)?(?:long|time)\s+(?:is\s+)?(?:left\s+)?(?:on|for)\s+(?:the\s+|my\s+)?(?:3\s*-?\s*d\s+)?print\b"
     rf"|(?:is|has)\s+(?:the\s+|my\s+)?(?:3\s*-?\s*d\s+)?print\s+(?:done|finished|ready)"
     rf"|(?:what(?:'?s| is)|how(?:'?s| is))\s+(?:{_PRINTER})\s*(?:doing|up\s+to)?"
     rf"|(?:is|has)\s+(?:{_PRINTER})\s+(?:done|finished|still\s+printing|printing|busy)"
-    rf"|(?:{_PRINTER})\s+status)",
+    rf"|(?:{_PRINTER})\s+status"
+    # "what time will the 3D print be done?", "ask Sentinel when the 3D printer will be done" (2026-12-24: went to Claude)
+    rf"|(?:when|what\s+time|how\s+(?:long|soon)|how\s+much\s+longer)\b.{{0,20}}?\b{_THE_PRINT}\b.{{0,16}}?\b{_DONE}"
+    rf"|how\s+much\s+(?:longer|time)\b.{{0,12}}?\b(?:on|for|does|has)\s+{_THE_PRINT}\b"
+    rf"|will\s+{_THE_PRINT}\s+be\s+{_DONE})",
     re.I)
 
 SHOW_WORDS = re.compile(rf"^(?:{_PRINTER}|(?:the\s+)?print(?:er)?\s+cam(?:era)?|(?:the\s+)?3d\s+print(?:er)?\s+cam(?:era)?"

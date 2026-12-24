@@ -266,8 +266,21 @@ class TestAnswers(unittest.TestCase):
                      "is the print done", "What's the 3D printer doing?", "is the X2D finished", "3D printer status",
                      "whats the bambu doing"):
             self.assertTrue(printer_question(text), text)
-        for text in ("print my boarding pass", "how's the weather", "is the printer out of ink", "what's on TV"):
+        for text in ("What time will the 3D print be done?", "Ask Sentinel when the 3D printer will be done.",
+                     "when is the print going to be finished", "when does the 3D print finish", "will the print be ready",
+                     "how long until the 3D print is done", "how much longer on the print", "when will the X2D be done"):
+            self.assertTrue(printer_question(text), text)
+        for text in ("print my boarding pass", "how's the weather", "is the printer out of ink", "what's on TV",
+                     "when will the printer be done", "what time will the laundry be done", "print it when you're done",
+                     "remind me when the game is over", "how long until the pizza is ready"):
             self.assertFalse(printer_question(text), text)
+
+    def test_the_assistant_is_told_about_the_printer(self):
+        from sentinel.engine.assistant import build_context
+        with_it = build_context(0.0, [], [], "", [], None, "help", printer="The X2D is printing Benchy: 42% done.")
+        self.assertIn("3D PRINTER RIGHT NOW", with_it)
+        self.assertIn("printing Benchy: 42% done", with_it)
+        self.assertNotIn("3D PRINTER", build_context(0.0, [], [], "", [], None, "help"))
 
     def test_tv_words(self):
         for words in ("the 3D printer", "3d printer", "the X2D", "the print"):
