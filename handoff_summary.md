@@ -737,7 +737,7 @@ Use this file as continuity across chats. At the **start** of a new session, ask
   starts when gcode_state goes PREPARE/RUNNING with a new subtask (no "started" message for one already running when
   Sentinel connects; a restart mid-print carries on from the saved `current`); one camera picture per layer
   (every N layers so ~420 at most) -> `timelapse.mp4` with the bundled ffmpeg (libx264) when it ends + `cover.jpg`.
-  Alerts (`Engine._printer3d_news`: Telegram photo then video, + Hear alerts): started (with ETA), first layer done
+  Alerts (`Engine._printer3d_news`: Telegram photo then video, + Hear alerts; `printer3d_speak` off = Telegram only, nothing out loud): started (with ETA), first layer done
   (photo), paused unless by someone (stg_cur 16) or from the page, finished / failed (spoken 7-22 h), stopped
   (print_error 0x0300400C or the page's Stop: Telegram only). Commands: ledctrl, pause/resume/stop, print_speed; the
   printer's reply (same sequence_id) is checked: newer firmware may refuse non-Bambu clients without Developer Mode.

@@ -201,7 +201,7 @@ class Engine:
         from sentinel.engine.printer3d import Printer3D
 
         self.printer3d = Printer3D(  # a Bambu 3D printer: the 3D printer page, its alerts, "how's the print going?"
-            VIDEO_DIR, notify=self._printer3d_news, speak=lambda text: self.audio.speak(text) if self.audio else None)
+            VIDEO_DIR, notify=self._printer3d_news, speak=self._printer3d_speak)
         from sentinel.engine.slicer import Slicer
 
         self.slicer = Slicer(VIDEO_DIR, self.printer3d)  # a model -> Bambu Studio -> a print file on the printer
@@ -954,8 +954,9 @@ class Engine:
 
     def _printer3d_news(self, text: str, jpeg: Optional[bytes], video: Optional[str]) -> None:
         """The 3D printer's started / first layer / paused / finished news: Telegram (photo, then the timelapse)
-        and the browsers that read alerts out."""
-        self.heard.add(text)
+        and the browsers that read alerts out (those only while the printer may be heard: a print can be a surprise)."""
+        if self.settings.get("printer3d_speak", True):
+            self.heard.add(text)
         for chat_id in self.telegram.unpaused_chats():
             if jpeg:
                 self.telegram.send_photo(chat_id, jpeg, text)
@@ -963,6 +964,11 @@ class Engine:
                 self.telegram.reply_to_chat(chat_id, text)
             if video:
                 self.telegram.send_video(chat_id, video, "🎞️ Timelapse")
+
+    def _printer3d_speak(self, text: str) -> None:
+        """Jarvis saying the printer's news (the setting printer3d_speak; a question about the print is always answered)."""
+        if self.audio and self.settings.get("printer3d_speak", True):
+            self.audio.speak(text)
 
     def _printer3d_reply(self, chat_id: str, _understood: Any, _text: str) -> None:
         answer = "🧊 " + self.printer3d.answer()

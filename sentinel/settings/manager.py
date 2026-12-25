@@ -175,6 +175,7 @@ class SettingsManager:
             "voice_keep_wake_sounds": False,
             "voice_name": "Jarvis",  # what the assistant calls itself (matches the wake word)
             "voice_jarvis_id": "kokoro:bm_george",  # woken with "Hey Jarvis": this voice, named Jarvis ("" = main voice)
+            "printer3d_speak": True,  # the 3D printer's finished / paused / failed news out loud (Telegram gets it anyway)
             "voice_quiet_commands": True,  # a light / the music / the volume: a chime when done, not a sentence
             "voice_follow_up": True,  # after an open-ended answer, listen ~30 s for a follow-up without the wake word
             "voice_wake_threshold": 0.5,

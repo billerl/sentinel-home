@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 from sentinel.engine.quiet import QuietCameras, quiet_command, say_minutes
 
@@ -108,6 +109,21 @@ class TestThroughTheEngine(unittest.TestCase):
         self.assertFalse(self.engine.quiet.is_quiet("Front Door"))
         self.engine.answer_voice("Turn the garage alerts back on", lambda _text: None)
         self.assertFalse(self.engine.quiet.is_quiet("Garage"))
+
+    def test_printer_news_can_stay_silent(self):
+        """printer3d_speak off: Telegram still hears about the print, the speaker and the browsers don't."""
+        engine, spoken, sent = self.engine, [], []
+        with mock.patch.object(engine, "audio", types.SimpleNamespace(speak=spoken.append)), \
+                mock.patch.object(engine, "heard", types.SimpleNamespace(add=spoken.append)), \
+                mock.patch.object(engine.telegram, "unpaused_chats", lambda: ["111"]), \
+                mock.patch.object(engine.telegram, "reply_to_chat", lambda _chat, text: sent.append(text)):
+            for on, said in ((True, 2), (False, 0)):
+                spoken.clear(), sent.clear()
+                engine.settings["printer3d_speak"] = on
+                engine._printer3d_news("The X2D finished a gift.", None, None)
+                engine.printer3d.speak("The X2D finished a gift.")
+                self.assertEqual((len(spoken), len(sent)), (said, 1))
+        engine.settings["printer3d_speak"] = True
 
     def test_typed_on_telegram(self):
         telegram = self.engine.telegram
